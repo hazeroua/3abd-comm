@@ -242,4 +242,9 @@ setTimeout(async () => {
     const shot = await gateway.screenshot();
     console.log(`3abd dashboard : navigateur de l'agent (${env.OPENCLAW_BROWSER_PROFILE || 'openclaw'}) ${shot ? `joignable, capture ${Math.round(shot.data.length * 0.75 / 1024)} Ko` : `injoignable — ${gateway.screenshotError()}`}`);
   }
+  console.log(`3abd dashboard : rubrique CV ${cvService ? `active (modèle ${llm.model})` : 'sans modèle (ANTHROPIC_API_KEY absent)'}`);
+  if (browserFiles.enabled) {
+    try { const r = await fetch(env.BROWSER_FILES_URL, { signal: AbortSignal.timeout(5000) }); console.log(`3abd dashboard : dépôt de fichiers ${r.ok ? 'joignable' : `HTTP ${r.status}`}`); }
+    catch (error) { console.log(`3abd dashboard : dépôt de fichiers injoignable — ${error.message}`); }
+  } else console.log('3abd dashboard : dépôt automatique du CV désactivé (variables BROWSER_FILES_* manquantes)');
 }, 3000);
