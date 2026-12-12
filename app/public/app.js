@@ -86,6 +86,15 @@ function loadLiveShot() {
   if (!img || !currentId) return;
   const next = new Image();
   next.onload = () => { img.src = next.src; img.hidden = false; const empty = document.getElementById('live-empty'); if (empty) empty.hidden = true; };
+  next.onerror = async () => {
+    // Afficher la raison donnée par le serveur, pour comprendre ce qui bloque.
+    try {
+      const r = await fetch(`/api/applications/${currentId}/capture?t=${Date.now()}`);
+      const j = await r.json().catch(() => ({}));
+      const empty = document.getElementById('live-empty');
+      if (empty && j.raison) empty.textContent = `Pas encore d’image du navigateur de l’agent. Détail technique : ${j.raison}`;
+    } catch {}
+  };
   next.src = `/api/applications/${currentId}/capture?t=${Date.now()}`;
 }
 function proofs(item) {

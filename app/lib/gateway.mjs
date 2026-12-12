@@ -60,21 +60,32 @@ export function createGateway({ url, token, fetchImpl = fetch }) {
     return result;
   }
 
-  // Capture du navigateur de l'agent (PNG en base64), ou null.
+  let lastScreenshotError = null;
+  // Capture du navigateur de l'agent (PNG en base64), ou null (raison dans screenshotError()).
   async function screenshot() {
     try {
       const response = await fetchImpl(`${base}/tools/invoke`, {
         method: 'POST', headers, signal: AbortSignal.timeout(20000),
         body: JSON.stringify({ tool: 'browser', args: { action: 'screenshot', profile: 'openclaw' } }),
       });
-      if (!response.ok) { console.log(`[3abd] capture : HTTP ${response.status}`); return null; }
+      if (!response.ok) {
+        lastScreenshotError = `HTTP ${response.status} ${(await response.text().catch(() => '')).slice(0, 300)}`;
+        return null;
+      }
       const json = await response.json();
       const image = json?.result?.content?.find(part => part.type === 'image' && part.data);
-      return image ? { data: image.data, mimeType: image.mimeType || 'image/png', url: json.result?.details?.url || null } : null;
-    } catch {
+      if (!image) {
+        const text = (json?.result?.content || []).filter(p => p.type === 'text').map(p => p.text).join(' ');
+        lastScreenshotError = `pas d'image : ok=${json?.ok} ${JSON.stringify(json?.error || '')} ${text}`.replace(/\s+/g, ' ').slice(0, 400);
+        return null;
+      }
+      lastScreenshotError = null;
+      return { data: image.data, mimeType: image.mimeType || 'image/png', url: json.result?.details?.url || null };
+    } catch (error) {
+      lastScreenshotError = `${error.name}: ${error.message}`;
       return null;
     }
   }
 
-  return { health, runTurn, screenshot };
+  return { health, runTurn, screenshot, screenshotError: () => lastScreenshotError };
 }

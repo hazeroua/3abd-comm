@@ -101,8 +101,9 @@ const server = http.createServer(async (request, response) => {
       if (!item) return send(response, 404, { error: 'Dossier introuvable.' });
       if (!verb && request.method === 'GET') return send(response, 200, publicView(item, true));
       if (verb === 'capture') {
-        const shot = orchestrator.capture(id);
-        if (!shot) return send(response, 404, { error: 'Aucune capture pour le moment.' });
+        const working = ['running', 'sending'].includes(item.status);
+        const shot = working ? orchestrator.capture(id) : await orchestrator.captureNow(id);
+        if (!shot) return send(response, 404, { error: 'Aucune capture pour le moment.', raison: orchestrator.captureError() });
         return send(response, 200, Buffer.from(shot.data, 'base64'), { 'content-type': shot.mimeType });
       }
       if (request.method !== 'POST') return send(response, 405, { error: 'Méthode non autorisée.' });

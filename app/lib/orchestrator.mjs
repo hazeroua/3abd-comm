@@ -124,7 +124,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     captureInFlight = true;
     let shot;
     try { shot = await gateway.screenshot(); } finally { captureInFlight = false; }
-    if (!shot) { if (++captureFailures % 20 === 1) log(`[3abd] capture du navigateur indisponible (${captureFailures})`); return; }
+    if (!shot) { if (++captureFailures % 20 === 1) log(`[3abd] capture indisponible (${captureFailures}) : ${gateway.screenshotError?.()}`); return; }
     captureFailures = 0;
     const state = live.get(id) || {};
     state.capture = { ...shot, at: now() };
@@ -256,6 +256,14 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
   return {
     create, answer, approve, relaunch, stop, resume,
     capture: id => live.get(id)?.capture || null,
+    // Capture à la demande (page ouverte, agent à l'arrêt), au plus une toutes les 2 secondes.
+    async captureNow(id) {
+      const cached = live.get(id)?.capture;
+      if (cached && Date.now() - Date.parse(cached.at) < 2000) return cached;
+      await refreshCapture(id);
+      return live.get(id)?.capture || null;
+    },
+    captureError: () => gateway.screenshotError?.() || null,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     isBusy: () => busy, queueLength: () => queue.length, ACTIVE,
   };
