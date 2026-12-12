@@ -14,7 +14,8 @@ Ce guide installe une instance OpenClaw **dédiée aux tests 3abd** : son propre
 | Blocage par défaut des adresses locales et privées (protection SSRF) | ✅ |
 | Agent limité au seul outil navigateur | ✅ (configuration acceptée) |
 | **Décisions prises par le modèle** (l'agent choisit lui-même où cliquer) | ⏳ nécessite une clé de modèle |
-| **Installation durable** sur Railway | ⏳ à déployer (section 6) |
+| **Installation durable** sur Railway (projet `3abd-openclaw`) | ✅ déployée le 12/12/2026 |
+| Connexion à l'interface de contrôle et clé de modèle | ⏳ à faire par l'utilisateur (section 6) |
 
 Les actions ci-dessus ont été lancées à la main pour vérifier la mécanique. Le comportement autonome sera testé au ticket #12, une fois la clé de modèle en place.
 
@@ -142,6 +143,31 @@ Railway est une plateforme d'hébergement prise en charge officiellement par Ope
 6. **Voir l'agent travailler** : le panneau *Browser* de l'interface de contrôle affiche le navigateur piloté par le Gateway.
 
 Différence avec une installation locale : le Gateway est joignable depuis Internet. Le jeton est donc la seule protection ; il ne doit jamais être partagé, et on le change s'il a pu fuiter.
+
+### Déploiement en place
+
+| Élément | Valeur |
+|---|---|
+| Projet Railway | `3abd-openclaw` (séparé du projet `3abd`) |
+| Point de départ | template officiel Railway `openclaw-gateway` |
+| Image | `ghcr.io/openclaw/openclaw:2026.12.10-browser` (Chromium inclus) |
+| Mémoire | 3 Go (le Gateway seul occupe environ 1,4 Go au repos) |
+| Volume | `/data`, 5 Go |
+| Interface de contrôle | `https://openclaw-production-1f3b94d0.up.railway.app` |
+| Télémétrie | coupée (`DO_NOT_TRACK=1`) |
+| Outils de l'agent | limités au navigateur : `tools.allow` est réappliqué dans la commande de démarrage à chaque lancement |
+
+Le jeton `OPENCLAW_GATEWAY_TOKEN` a été généré par Railway : personne ne l'a vu en dehors de l'onglet *Variables* du service.
+
+**Première connexion (à faire une fois, par l'utilisateur) :**
+
+1. Copier `OPENCLAW_GATEWAY_TOKEN` depuis Railway → service *OpenClaw* → *Variables*.
+2. Ouvrir l'interface de contrôle et coller le jeton dans *Gateway secret*.
+3. Pendant que la page attend, ouvrir le terminal du service (clic droit → *SSH*, ou `railway ssh`) et approuver le navigateur : `openclaw devices list`, puis `openclaw devices approve <requestId>`.
+4. Ajouter une ou plusieurs clés de modèle dans *Variables* (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`…). Railway redéploie le service.
+5. Dans le terminal du service : `openclaw models list`, puis `openclaw models set <fournisseur/modèle>`, et vérifier `openclaw config get tools`.
+
+Coût : le service tourne en continu et dépasse les 5 $ inclus dans l'offre Hobby. Penser à fixer une limite de dépense dans Railway, en gardant de la marge pour ne pas couper le service.
 
 ## 7. Plusieurs modèles, configurables
 
