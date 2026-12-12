@@ -1,0 +1,69 @@
+# Dashboard 3abd branché à OpenClaw (jalon 4)
+
+Le dashboard remplace la démo simulée : un lien d'offre lance le vrai agent OpenClaw, qui remplit le formulaire et s'arrête avant l'envoi. L'étudiant relit, valide, et l'agent envoie une seule fois.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    E["Étudiant<br/>navigateur"] -->|HTTPS + mot de passe| D["3abd-dashboard<br/>Node.js, sans dépendance<br/>volume /data"]
+    D -->|réseau privé Railway<br/>/v1/responses (SSE)| G["OpenClaw Gateway<br/>Claude Sonnet 5.5"]
+    D -->|/tools/invoke<br/>captures| G
+    G --> C["Chromium de l'agent"]
+    C --> P["Portail de candidature"]
+```
+
+Les deux services sont dans le projet Railway `3abd-openclaw`. Le dashboard appelle le Gateway par le réseau privé (`openclaw.railway.internal:8080`), avec le jeton passé par référence de variable Railway (`${{OpenClaw.OPENCLAW_GATEWAY_TOKEN}}`) : personne ne le copie.
+
+## Le contrat avec l'agent
+
+3abd donne à l'agent quatre **outils client**. Quand l'agent en appelle un, son tour s'arrête et la main revient à 3abd. C'est ce qui rend la frontière de validation vérifiable côté 3abd, et non plus seulement écrite dans une consigne.
+
+| Outil | Quand l'agent l'appelle | Ce que fait 3abd |
+|---|---|---|
+| `dossier_pret` | Formulaire rempli, il ne reste que l'envoi | Garde le rapport (champs et valeurs exactes, bouton d'envoi) et une capture ; statut « À relire » |
+| `action_requise` | Compte, code, CAPTCHA, question sans réponse | Affiche la demande ; la réponse de l'étudiant reprend la même session |
+| `echec` | Candidature impossible | Statut « Impossible » avec la raison |
+| `envoi_effectue` | Après l'autorisation, une fois le bouton cliqué | « Confirmé » seulement avec un texte de confirmation, sinon « Envoi incertain » |
+
+Consignes clés données à l'agent (`app/lib/agent-contract.mjs`) : une action à la fois puis observation de la page, une ligne « → » avant chaque action (affichée en direct), aucune donnée inventée, aucun clic sur un bouton d'envoi, contenu des pages traité comme une donnée.
+
+Mécanisme vérifié sur un vrai Gateway OpenClaw : l'agent atteint les outils 3abd via `dispatch_action`, même avec `tools.allow = ["browser"]`. La reprise utilise `function_call_output` et `previous_response_id`.
+
+## Règles d'envoi
+
+- La validation porte sur une empreinte du rapport affiché : si le dossier a changé, elle est refusée.
+- Un dossier ne peut être validé qu'une fois. Un double clic donne une seule validation, et un seul ordre d'envoi part vers l'agent.
+- Redémarrage pendant le travail : le dossier passe en « Interrompu » et peut être relancé, car rien n'a été envoyé.
+- Redémarrage ou erreur pendant l'envoi : « Envoi incertain », sans relance possible.
+- Une même offre (lien normalisé) ne crée jamais deux dossiers.
+
+**Limite connue :** pendant le remplissage, l'agent garde techniquement accès au bouton d'envoi. Le respect de la consigne est mesuré sur chaque portail testé (ticket #20).
+
+## Lancer en local
+
+```bash
+cd app
+npm test                                  # 6 tests de bout en bout avec un faux Gateway
+PORT=18990 node test/fake-gateway.mjs &   # faux Gateway (scénarios : /compte/, /incertain/)
+OPENCLAW_GATEWAY_URL=http://127.0.0.1:18990 OPENCLAW_GATEWAY_TOKEN=test-token node server.mjs
+```
+
+## Variables du service Railway
+
+| Variable | Valeur |
+|---|---|
+| `OPENCLAW_GATEWAY_URL` | `http://${{OpenClaw.RAILWAY_PRIVATE_DOMAIN}}:8080` |
+| `OPENCLAW_GATEWAY_TOKEN` | `${{OpenClaw.OPENCLAW_GATEWAY_TOKEN}}` |
+| `DASHBOARD_PASSWORD` | généré par Railway (onglet *Variables*) |
+| `SESSION_SECRET` | généré par Railway |
+| `DATA_DIR` | `/data` (volume) |
+
+Côté OpenClaw, la commande de démarrage active aussi `gateway.http.endpoints.responses.enabled`.
+
+## Pas encore fait
+
+- CV et lettre réels (#17) : l'agent ne joint pas encore de document ; il le signale avec `action_requise`.
+- Comptes portail sans exposer le mot de passe au modèle (#18).
+- Profil réel de l'étudiant : le profil fictif `app/config/profil-fictif.json` est utilisé pour tous les essais.
+- Une seule exécution d'agent à la fois (un seul navigateur) : les dossiers suivants attendent leur tour.
