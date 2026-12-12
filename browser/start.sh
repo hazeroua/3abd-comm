@@ -4,7 +4,7 @@
 set -u
 W=${SCREEN_WIDTH:-1280}; H=${SCREEN_HEIGHT:-800}
 PROFILE_DIR=${CHROME_PROFILE_DIR:-/data/chrome}
-mkdir -p "$PROFILE_DIR"
+mkdir -p "$PROFILE_DIR" "${FILES_DIR:-/data/files}"
 rm -f "$PROFILE_DIR"/Singleton* /tmp/.X99-lock
 
 Xvfb :99 -screen 0 "${W}x${H}x24" -nolisten tcp &
@@ -26,15 +26,8 @@ x11vnc -display :99 -forever -shared -nopw -localhost -rfbport 5900 -quiet -noxd
 websockify --web /usr/share/novnc 0.0.0.0:6080 localhost:5900 &
 python3 /opt/bureau/cdp-proxy.py &
 
-# Sonde de santé simple pour Railway (port 8080).
-python3 -c "
-import http.server, socketserver
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
-    def log_message(self, *a): pass
-socketserver.TCPServer(('0.0.0.0', 8080), H).serve_forever()
-" &
+# Sonde de santé et dépôt des fichiers à joindre (port 8080, réseau privé, jeton).
+python3 /opt/bureau/files-server.py &
 
 echo "Bureau prêt : écran ${W}x${H}, noVNC :6080, CDP :9223"
 wait

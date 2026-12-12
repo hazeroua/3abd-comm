@@ -15,6 +15,7 @@
 | [Démo interactive](demo-interactive.md) | Lancement local et limites du premier dashboard utilisable. |
 | [Installation OpenClaw](openclaw-installation.md) | Instance isolée pour la preuve technique : installation testée, durcissement et vérifications. |
 | [Dashboard branché à OpenClaw](dashboard.md) | Architecture, contrat avec l’agent, règles d’envoi, lancement local et variables Railway. |
+| [Rubrique « Mes CV »](cv.md) | Bibliothèque de CV, fiches descriptives, choix et verdict par offre, étape « CV à revoir ». |
 | [Architecture et technologies](architecture.md) | Schéma des composants, responsabilités et choix techniques envisagés. |
 | [Décisions et risques](decisions.md) | Choix actés, hypothèses à valider et failles du processus. |
 | [Épics](epics.md) | Développement ordonné par validation du workflow. |

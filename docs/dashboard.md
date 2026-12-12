@@ -89,12 +89,17 @@ OPENCLAW_GATEWAY_URL=http://127.0.0.1:18990 OPENCLAW_GATEWAY_TOKEN=test-token no
 | `DATA_DIR` | `/data` (volume) |
 | `OPENCLAW_BROWSER_PROFILE` | `bureau` |
 | `BROWSER_VNC_URL` | `http://${{browser.RAILWAY_PRIVATE_DOMAIN}}:6080` |
+| `ANTHROPIC_API_KEY` | `${{OpenClaw.ANTHROPIC_API_KEY}}` (rubrique CV) |
+| `CV_MODEL` | `claude-sonnet-5-5` par défaut |
+| `BROWSER_FILES_URL` | `http://${{browser.RAILWAY_PRIVATE_DOMAIN}}:8080` |
+| `BROWSER_FILES_TOKEN` | `${{browser.BROWSER_FILES_TOKEN}}` (généré sur le service `browser`) |
+| `BROWSER_CDP_URL` | `http://${{browser.RAILWAY_PRIVATE_DOMAIN}}:9223` |
 
 Côté OpenClaw, la commande de démarrage active aussi `gateway.http.endpoints.responses.enabled`.
 
 ## Pas encore fait
 
-- CV et lettre réels (#17) : l'agent ne joint pas encore de document ; il le signale avec `action_requise`.
+- Lettre de motivation : même principe que la rubrique CV ([cv.md](cv.md)), à faire.
 - Comptes portail : la prise de main permet déjà de saisir un mot de passe sans l'exposer au modèle ; reste à le mémoriser de façon chiffrée pour les candidatures suivantes (#18).
 - Profil réel de l'étudiant : le profil fictif `app/config/profil-fictif.json` est utilisé pour tous les essais.
 - Une seule exécution d'agent à la fois (un seul navigateur) : les dossiers suivants attendent leur tour.

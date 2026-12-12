@@ -9,6 +9,9 @@ import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
 import { createStore } from './lib/store.mjs';
 import { createGateway } from './lib/gateway.mjs';
 import { createOrchestrator } from './lib/orchestrator.mjs';
+import { createLlm } from './lib/llm.mjs';
+import { createCvService } from './lib/cv.mjs';
+import { createBrowserFiles } from './lib/browser-files.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -23,7 +26,10 @@ const vncUrl = env.BROWSER_VNC_URL ? new URL(env.BROWSER_VNC_URL) : null;
 const store = createStore(dataDir);
 const gateway = createGateway({ url: env.OPENCLAW_GATEWAY_URL, token: env.OPENCLAW_GATEWAY_TOKEN, profile: env.OPENCLAW_BROWSER_PROFILE || 'openclaw' });
 const profile = JSON.parse(readFileSync(profilePath, 'utf8'));
-const orchestrator = createOrchestrator({ store, gateway, profile, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !vncUrl });
+const llm = createLlm({ apiKey: env.ANTHROPIC_API_KEY, model: env.CV_MODEL || 'claude-sonnet-5-5', baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com' });
+const cvService = llm.enabled ? createCvService({ llm }) : null;
+const browserFiles = createBrowserFiles({ filesUrl: env.BROWSER_FILES_URL, token: env.BROWSER_FILES_TOKEN, cdpUrl: env.BROWSER_CDP_URL });
+const orchestrator = createOrchestrator({ store, gateway, profile, cvService, browserFiles, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !vncUrl });
 
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const security = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'cache-control': 'no-store' };
@@ -47,15 +53,16 @@ function send(response, status, body, headers = {}) {
   response.writeHead(status, { ...security, 'content-type': json ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8', ...headers });
   response.end(json ? JSON.stringify(body) : body);
 }
-async function readJson(request) {
+async function readJson(request, limit = 100_000) {
   let raw = '';
-  for await (const chunk of request) { raw += chunk; if (raw.length > 100_000) throw new Error('Requête trop grande'); }
+  for await (const chunk of request) { raw += chunk; if (raw.length > limit) throw new Error('Requête trop grande'); }
   return raw ? JSON.parse(raw) : {};
 }
 function publicView(item, full = false) {
   const view = {
     id: item.id, url: item.url, status: item.status, offre: item.offre, createdAt: item.createdAt, updatedAt: item.updatedAt,
     action: item.action, result: item.result, submitAttempted: item.submitAttempted,
+    cv: item.cv ? { cvId: item.cv.cvId, nom: item.cv.nom, verdict: item.cv.verdict, fige: item.cv.fige, choix: item.cv.choix, depose: item.cv.depose, generation: item.cv.generation, erreurGeneration: item.cv.erreurGeneration, proposition: item.cv.proposition } : null,
   };
   if (full) Object.assign(view, { events: item.events, report: item.report, reportHash: item.reportHash, captures: item.captures, approval: item.approval });
   return view;
@@ -79,6 +86,10 @@ async function proxyVnc(request, response, upstreamPath) {
   }
 }
 
+function cvView(cv) {
+  return { id: cv.id, nom: cv.nom, origine: cv.origine, ajouteLe: cv.ajouteLe, taille: cv.taille, fiche: cv.fiche ? { ...cv.fiche, identite: undefined } : null, ficheValidee: cv.ficheValidee };
+}
+
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   const path = url.pathname;
@@ -95,7 +106,34 @@ const server = http.createServer(async (request, response) => {
     }
     if (path.startsWith('/api/') && !authenticated(request)) return send(response, 401, { error: 'Connexion requise.' });
 
-    if (path === '/api/session') return send(response, 200, { ok: true, passwordRequired: Boolean(password), vnc: Boolean(vncUrl) });
+    if (path === '/api/session') return send(response, 200, { ok: true, passwordRequired: Boolean(password), vnc: Boolean(vncUrl), cv: Boolean(cvService), depotAuto: browserFiles.enabled });
+    if (path === '/api/cvs' && request.method === 'GET') return send(response, 200, store.cvs().map(cvView));
+    if (path === '/api/cvs' && request.method === 'POST') {
+      const body = await readJson(request, 8_000_000);
+      try {
+        const cv = body.texte ? await orchestrator.addCvFromText(body.nom, String(body.texte).slice(0, 20000))
+          : await orchestrator.addCvFromPdf(body.nom, Buffer.from(String(body.data || ''), 'base64'));
+        orchestrator.notifyAll();
+        return send(response, 201, cvView(cv));
+      } catch (error) { return send(response, 400, { error: error.message }); }
+    }
+    const cvMatch = path.match(/^\/api\/cvs\/([\w-]+)(?:\/(pdf|delete))?$/);
+    if (cvMatch) {
+      const cv = store.cv(cvMatch[1]);
+      if (!cv) return send(response, 404, { error: 'CV introuvable.' });
+      if (cvMatch[2] === 'pdf') return send(response, 200, await readFile(store.cvPath(cv.id)), { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="cv.pdf"`, 'x-frame-options': 'SAMEORIGIN' });
+      if (request.method !== 'POST') return send(response, 200, cvView(cv));
+      if (cvMatch[2] === 'delete') { store.removeCv(cv.id); orchestrator.notifyAll(); return send(response, 200, { ok: true }); }
+      const body = await readJson(request);
+      if (body.nom) cv.nom = String(body.nom).slice(0, 80);
+      if (body.fiche && typeof body.fiche === 'object') {
+        const f = body.fiche; const lines = v => (Array.isArray(v) ? v : String(v || '').split(/[\n,]/)).map(x => String(x).trim()).filter(Boolean).slice(0, 60);
+        cv.fiche = { ...(cv.fiche || {}), titre: String(f.titre ?? cv.fiche?.titre ?? ''), resume: String(f.resume ?? cv.fiche?.resume ?? ''), postes_vises: lines(f.postes_vises ?? cv.fiche?.postes_vises), competences: lines(f.competences ?? cv.fiche?.competences), langue: ['fr', 'en', 'autre'].includes(f.langue) ? f.langue : (cv.fiche?.langue || 'fr') };
+        cv.ficheValidee = true;
+      }
+      store.save(); orchestrator.notifyAll();
+      return send(response, 200, cvView(cv));
+    }
     if (path.startsWith('/vnc/')) {
       if (!authenticated(request)) return send(response, 401, 'Connexion requise.');
       if (!vncUrl) return send(response, 404, 'Bureau distant non configuré.');
@@ -120,12 +158,16 @@ const server = http.createServer(async (request, response) => {
       const { item, existed } = orchestrator.create(String(offerUrl));
       return send(response, existed ? 200 : 201, { ...publicView(item, true), existed });
     }
-    const match = path.match(/^\/api\/applications\/([\w-]+)(?:\/(answer|approve|relaunch|capture|stop|resume|control))?$/);
+    const match = path.match(/^\/api\/applications\/([\w-]+)(?:\/(answer|approve|relaunch|capture|stop|resume|control|cv|cv\.pdf))?$/);
     if (match) {
       const [, id, verb] = match;
       const item = store.get(id);
       if (!item) return send(response, 404, { error: 'Dossier introuvable.' });
       if (!verb && request.method === 'GET') return send(response, 200, publicView(item, true));
+      if (verb === 'cv.pdf') {
+        if (!item.cv?.fige || !existsSync(store.frozenCvPath(id))) return send(response, 404, { error: 'Aucun CV figé pour ce dossier.' });
+        return send(response, 200, await readFile(store.frozenCvPath(id)), { 'content-type': 'application/pdf', 'x-frame-options': 'SAMEORIGIN' });
+      }
       if (verb === 'capture') {
         const working = ['running', 'sending', 'control'].includes(item.status);
         const shot = working ? orchestrator.capture(id) : await orchestrator.captureNow(id);
@@ -138,6 +180,7 @@ const server = http.createServer(async (request, response) => {
         : verb === 'approve' ? orchestrator.approve(id, body.reportHash)
         : verb === 'stop' ? orchestrator.stop(id)
         : verb === 'resume' ? orchestrator.resume(id)
+        : verb === 'cv' ? await orchestrator.cvDecision(id, body)
         : verb === 'control' ? await (body.op === 'take' ? orchestrator.takeControl(id) : body.op === 'release' ? orchestrator.releaseControl(id, body.note) : orchestrator.controlAction(id, body))
         : orchestrator.relaunch(id);
       if (outcome.error) return send(response, 409, { error: outcome.error });

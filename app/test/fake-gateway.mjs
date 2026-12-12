@@ -39,7 +39,21 @@ export function startFakeGateway({ port = 0, token = 'test-token', delayMs = 30 
     await emit({ type: 'response.created', response: { id, status: 'in_progress' } });
     const report = { offre: { intitule: 'Assistant marketing', entreprise: 'Nova Conseil', lieu: 'Paris' }, champs: [{ libelle: 'Nom', valeur: 'Camille Durand' }, { libelle: 'E-mail', valeur: 'camille.test@example.com' }], questions_sans_reponse: [], bouton_envoi: 'Envoyer ma candidature', resume: 'Formulaire rempli, arrêt avant envoi.' };
     try {
-    if (/lent/.test(url) && typeof body.input === 'string' && !/Reprends/.test(body.input)) {
+    // Étape CV : l'offre est lue d'abord, le CV est déposé ensuite.
+    if (typeof body.input === 'string' && /Nouvelle candidature 3abd/.test(body.input)) {
+      await text("→ J'ouvre l'offre\n→ Je lis l'offre\n");
+      await call('offre_lue', { intitule: /anglais/.test(url) ? 'Marketing intern (English)' : 'Assistant marketing', entreprise: 'Nova Conseil', lieu: 'Paris', langue: /anglais/.test(url) ? 'en' : 'fr', competences_demandees: ['Excel'], resume: 'Stage marketing.' });
+      await emit({ type: 'response.completed', response: { id, status: 'completed' } }); res.end('data: [DONE]\n\n'); return;
+    }
+    if (/CV retenu/.test(output)) {
+      stats.cvAccepted = (stats.cvAccepted || 0) + 1;
+      await text('→ J’arrive au champ CV\n');
+      await call('deposer_cv', { libelle_champ: 'Votre CV' });
+      await emit({ type: 'response.completed', response: { id, status: 'completed' } }); res.end('data: [DONE]\n\n'); return;
+    }
+    const afterCv = /CV déposé|dépôt automatique|Aucun CV ne sera joint/.test(output);
+    if (afterCv) stats.afterCv = (stats.afterCv || 0) + 1;
+    if (/lent/.test(url) && (afterCv || (typeof body.input === 'string' && !/Reprends/.test(body.input) && !/a pris la main/.test(body.input)))) {
       for (let i = 1; i <= 40; i++) await text(`→ Étape lente ${i}\n`), await new Promise(r => setTimeout(r, 150));
       await call('dossier_pret', report);
     } else if (/AUTORISATION D'ENVOI/.test(output)) {
@@ -53,7 +67,7 @@ export function startFakeGateway({ port = 0, token = 'test-token', delayMs = 30 
       await text('→ Je reprends avec ta réponse\n→ Je termine le formulaire\n');
       await call('dossier_pret', report);
     } else {
-      await text("→ J'ouvre l'offre\n→ Je lis l'intitulé et l'entreprise\n");
+      await text("→ Je remplis le formulaire\n");
       await text('→ Je remplis le champ Nom\n');
       if (/main/.test(url) && !/Reprends/.test(String(body.input))) await call('action_requise', { type: 'prise_de_main', message: 'Connecte-toi au portail avec ton mot de passe.' });
       else if (/compte/.test(url)) await call('action_requise', { type: 'question', message: 'Le portail demande une date de disponibilité absente du profil.', question: 'Quelle date de disponibilité indiquer ?' });
