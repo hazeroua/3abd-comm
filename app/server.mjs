@@ -14,6 +14,7 @@ import { createCvService } from './lib/cv.mjs';
 import { createBrowserFiles } from './lib/browser-files.mjs';
 import { createPhotoService } from './lib/photo.mjs';
 import { createLetterService } from './lib/letters.mjs';
+import { createCredits, CREDIT_PRICE } from './lib/credits.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -26,14 +27,40 @@ const profilePath = env.PROFILE_PATH || join(here, 'config', 'profil-fictif.json
 const vncUrl = env.BROWSER_VNC_URL ? new URL(env.BROWSER_VNC_URL) : null;
 
 const store = createStore(dataDir);
-const gateway = createGateway({ url: env.OPENCLAW_GATEWAY_URL, token: env.OPENCLAW_GATEWAY_TOKEN, profile: env.OPENCLAW_BROWSER_PROFILE || 'openclaw' });
+const welcomeCredits = Number(env.CREDIT_WELCOME_GRANT ?? 250);
+if (!Number.isSafeInteger(welcomeCredits) || welcomeCredits < 0 || welcomeCredits > 100_000) throw new Error('CREDIT_WELCOME_GRANT doit être un entier de 0 à 100000.');
+const credits = createCredits(store, { welcomeCredits });
+const gateway = createGateway({ url: env.OPENCLAW_GATEWAY_URL, token: env.OPENCLAW_GATEWAY_TOKEN, profile: env.OPENCLAW_BROWSER_PROFILE || 'openclaw', modelForPricing: env.OPENCLAW_BILLING_MODEL || 'claude-sonnet-5-5', onUsage: info => credits.record(info) });
 const profile = JSON.parse(readFileSync(profilePath, 'utf8'));
-const llm = createLlm({ apiKey: env.ANTHROPIC_API_KEY, model: env.CV_MODEL || 'claude-sonnet-5-5', baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com' });
+const llm = createLlm({ apiKey: env.ANTHROPIC_API_KEY, model: env.CV_MODEL || 'claude-sonnet-5-5', baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com', onUsage: info => credits.record(info) });
 const cvService = llm.enabled ? createCvService({ llm }) : null;
 const browserFiles = createBrowserFiles({ filesUrl: env.BROWSER_FILES_URL, token: env.BROWSER_FILES_TOKEN, cdpUrl: env.BROWSER_CDP_URL });
 const photoService = createPhotoService(dataDir);
 const letterService = createLetterService({ store, llm });
-const orchestrator = createOrchestrator({ store, gateway, profile, cvService, browserFiles, photoService, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !vncUrl });
+const orchestrator = createOrchestrator({ store, gateway, profile, cvService, browserFiles, photoService, credits, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !vncUrl });
+
+const pendingCharges = new Map();
+async function charged(kind, units, label, work, requestId = null, previous = null) {
+  if (requestId && !/^[\w-]{8,100}$/.test(requestId)) throw new Error('Identifiant de requête invalide.');
+  const key = `${kind}:${requestId || randomBytes(16).toString('hex')}`;
+  if (requestId && pendingCharges.has(key)) return pendingCharges.get(key);
+  if (requestId && previous?.()) return previous();
+  const task = (async () => {
+    if (!units) return credits.run(key, work);
+    credits.reserve(key, units, label, kind);
+    try { const result = await credits.run(key, work); credits.capture(key); return result; }
+    catch (error) { credits.release(key); throw error; }
+  })();
+  if (requestId) pendingCharges.set(key, task);
+  try { return await task; } finally { if (requestId) pendingCharges.delete(key); }
+}
+function letterFamily(id) {
+  const letters = store.letters(); let letter = letters.find(x => x.id === id);
+  if (!letter) return [];
+  while (letter.parentId) { const parent = letters.find(x => x.id === letter.parentId); if (!parent) break; letter = parent; }
+  const rootId = letter.id;
+  return letters.filter(x => { let candidate = x; while (candidate.parentId) { const parent = letters.find(y => y.id === candidate.parentId); if (!parent) break; candidate = parent; } return candidate.id === rootId; });
+}
 
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const security = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'cache-control': 'no-store' };
@@ -67,6 +94,8 @@ function publicView(item, full = false) {
     id: item.id, url: item.url, status: item.status, offre: item.offre, createdAt: item.createdAt, updatedAt: item.updatedAt,
     action: item.action, result: item.result, submitAttempted: item.submitAttempted,
     cv: item.cv ? { cvId: item.cv.cvId, nom: item.cv.nom, verdict: item.cv.verdict, fige: item.cv.fige, choix: item.cv.choix, depose: item.cv.depose, generation: item.cv.generation, erreurGeneration: item.cv.erreurGeneration, proposition: item.cv.proposition } : null,
+    creditBudgetReached: Boolean(item.creditBudgetReached),
+    creditReserved: Boolean(item.creditNavigationKey),
   };
   if (full) Object.assign(view, { events: item.events, report: item.report, reportHash: item.reportHash, captures: item.captures, approval: item.approval });
   return view;
@@ -111,10 +140,15 @@ const server = http.createServer(async (request, response) => {
     if (path.startsWith('/api/') && !authenticated(request)) return send(response, 401, { error: 'Connexion requise.' });
 
     if (path === '/api/session') return send(response, 200, { ok: true, passwordRequired: Boolean(password), vnc: Boolean(vncUrl), cv: Boolean(cvService), depotAuto: browserFiles.enabled });
+    if (path === '/api/credits' && request.method === 'GET') return send(response, 200, credits.snapshot());
     if (path === '/api/letters' && request.method === 'GET') return send(response, 200, letterService.snapshot());
     if (path === '/api/letters' && request.method === 'POST') {
-      try { return send(response, 201, await letterService.generate(await readJson(request, 30_000))); }
-      catch (error) { return send(response, 400, { error: error.message }); }
+      try {
+        const body = await readJson(request, 30_000);
+        const revisions = body.parentId ? letterFamily(body.parentId).filter(x => x.parentId).length : 0;
+        const units = body.parentId ? (revisions < 2 ? 0 : CREDIT_PRICE.lettreRevisionExtra) : CREDIT_PRICE.lettre;
+        return send(response, 201, await charged('lettre', units, body.parentId ? 'Révision supplémentaire de lettre' : 'Lettre et deux révisions', () => letterService.generate(body), body.requestId, () => store.letters().find(letter => letter.requestId === body.requestId)));
+      } catch (error) { return send(response, error.code === 'INSUFFICIENT_CREDITS' ? 402 : 400, { error: error.message, missing: error.missing }); }
     }
     if (path === '/api/letter-examples' && request.method === 'POST') {
       try { return send(response, 201, letterService.addExample(await readJson(request, 20_000))); }
@@ -141,8 +175,17 @@ const server = http.createServer(async (request, response) => {
     const letterMatch = path.match(/^\/api\/letters\/([\w-]+)(?:\/(feedback))?$/);
     if (letterMatch) {
       if (letterMatch[2] === 'feedback' && request.method === 'POST') {
-        try { return send(response, 201, await letterService.addFeedback(letterMatch[1], await readJson(request, 5000))); }
-        catch (error) { return send(response, 400, { error: error.message }); }
+        try {
+          const body = await readJson(request, 5000);
+          const globalCount = letterFamily(letterMatch[1]).flatMap(x => x.feedback || []).filter(f => f.global).length;
+          const units = body.global && globalCount >= 2 ? CREDIT_PRICE.retourGlobalExtra : 0;
+          const previous = () => {
+            const letter = letterService.getLetter(letterMatch[1]);
+            const feedback = letter?.feedback.find(f => f.requestId === body.requestId);
+            return feedback ? { letter, prompt: feedback.promptVersion ? letterService.getPrompt(feedback.promptVersion) : null } : null;
+          };
+          return send(response, 201, await charged('retour-global', units, 'Analyse supplémentaire du retour', () => letterService.addFeedback(letterMatch[1], body), body.requestId, previous));
+        } catch (error) { return send(response, error.code === 'INSUFFICIENT_CREDITS' ? 402 : 400, { error: error.message, missing: error.missing }); }
       }
       if (!letterMatch[2] && request.method === 'GET') {
         const letter = letterService.getLetter(letterMatch[1]);
@@ -167,11 +210,11 @@ const server = http.createServer(async (request, response) => {
     if (path === '/api/cvs' && request.method === 'POST') {
       const body = await readJson(request, 8_000_000);
       try {
-        const cv = body.texte ? await orchestrator.addCvFromText(body.nom, String(body.texte).slice(0, 20000))
-          : await orchestrator.addCvFromPdf(body.nom, Buffer.from(String(body.data || ''), 'base64'));
+        const cv = body.texte ? await charged('cv-texte', CREDIT_PRICE.cvTexte, 'CV mis en page et analysé', () => orchestrator.addCvFromText(body.nom, String(body.texte).slice(0, 20000)))
+          : await charged('cv-fiche', cvService ? CREDIT_PRICE.cvFiche : 0, 'Fiche IA du CV', () => orchestrator.addCvFromPdf(body.nom, Buffer.from(String(body.data || ''), 'base64')));
         orchestrator.notifyAll();
         return send(response, 201, cvView(cv));
-      } catch (error) { return send(response, 400, { error: error.message }); }
+      } catch (error) { return send(response, error.code === 'INSUFFICIENT_CREDITS' ? 402 : 400, { error: error.message, missing: error.missing }); }
     }
     const cvMatch = path.match(/^\/api\/cvs\/([\w-]+)(?:\/(pdf|delete))?$/);
     if (cvMatch) {
@@ -212,10 +255,10 @@ const server = http.createServer(async (request, response) => {
       const { url: offerUrl } = await readJson(request);
       try { const parsed = new URL(String(offerUrl || '')); if (!/^https?:$/.test(parsed.protocol)) throw new Error(); }
       catch { return send(response, 400, { error: 'Entre un lien http ou https valide.' }); }
-      const { item, existed } = orchestrator.create(String(offerUrl));
-      return send(response, existed ? 200 : 201, { ...publicView(item, true), existed });
+      try { const { item, existed } = orchestrator.create(String(offerUrl)); return send(response, existed ? 200 : 201, { ...publicView(item, true), existed }); }
+      catch (error) { return send(response, error.code === 'INSUFFICIENT_CREDITS' ? 402 : 400, { error: error.message, missing: error.missing }); }
     }
-    const match = path.match(/^\/api\/applications\/([\w-]+)(?:\/(answer|approve|relaunch|capture|stop|resume|control|cv|cv\.pdf))?$/);
+    const match = path.match(/^\/api\/applications\/([\w-]+)(?:\/(answer|approve|relaunch|capture|stop|cancel|resume|control|cv|cv\.pdf))?$/);
     if (match) {
       const [, id, verb] = match;
       const item = store.get(id);
@@ -236,6 +279,7 @@ const server = http.createServer(async (request, response) => {
       const outcome = verb === 'answer' ? orchestrator.answer(id, body.text)
         : verb === 'approve' ? orchestrator.approve(id, body.reportHash)
         : verb === 'stop' ? orchestrator.stop(id)
+        : verb === 'cancel' ? orchestrator.cancel(id)
         : verb === 'resume' ? orchestrator.resume(id)
         : verb === 'cv' ? await orchestrator.cvDecision(id, body)
         : verb === 'control' ? await (body.op === 'take' ? orchestrator.takeControl(id) : body.op === 'release' ? orchestrator.releaseControl(id, body.note) : orchestrator.controlAction(id, body))

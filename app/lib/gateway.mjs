@@ -1,7 +1,7 @@
 // Client du Gateway OpenClaw : tours d'agent via /v1/responses (SSE) et captures via /tools/invoke.
 // Le jeton vient de l'environnement (référence de variable Railway) et n'est jamais journalisé.
 
-export function createGateway({ url, token, profile = 'openclaw', fetchImpl = fetch }) {
+export function createGateway({ url, token, profile = 'openclaw', fetchImpl = fetch, onUsage = null, modelForPricing = null }) {
   const base = String(url || '').replace(/\/$/, '');
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
 
@@ -27,7 +27,7 @@ export function createGateway({ url, token, profile = 'openclaw', fetchImpl = fe
       const detail = await response.text().catch(() => '');
       throw new Error(`Gateway HTTP ${response.status} ${detail.slice(0, 300)}`);
     }
-    const result = { responseId: null, text: '', calls: [] };
+    const result = { responseId: null, text: '', calls: [], usage: null };
     const decoder = new TextDecoder();
     let buffer = '';
     for await (const chunk of response.body) {
@@ -43,6 +43,7 @@ export function createGateway({ url, token, profile = 'openclaw', fetchImpl = fe
         let event;
         try { event = JSON.parse(data); } catch { continue; }
         if (event.response?.id) result.responseId = event.response.id;
+        if (event.type === 'response.completed' && event.response?.usage) result.usage = event.response.usage;
         if (event.type === 'response.output_text.delta' && event.delta) {
           result.text += event.delta;
           onText?.(event.delta);
@@ -57,6 +58,7 @@ export function createGateway({ url, token, profile = 'openclaw', fetchImpl = fe
         }
       }
     }
+    onUsage?.({ id: result.responseId, model: result.usage?.model || modelForPricing || 'inconnu', usage: result.usage, source: 'openclaw' });
     return result;
   }
 

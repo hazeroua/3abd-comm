@@ -15,7 +15,7 @@ let gateway; let server; let base; let llm; const dataDir = mkdtempSync(join(tmp
 const PORT = 4391;
 
 async function startServer() {
-  const child = spawn(process.execPath, ['server.mjs'], { cwd: appDir, env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token, DASHBOARD_PASSWORD: '', CAPTURE_EVERY_MS: '200', ANTHROPIC_API_KEY: 'test', ANTHROPIC_BASE_URL: llm.url }, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['server.mjs'], { cwd: appDir, env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token, DASHBOARD_PASSWORD: '', CAPTURE_EVERY_MS: '200', ANTHROPIC_API_KEY: 'test', ANTHROPIC_BASE_URL: llm.url, CREDIT_WELCOME_GRANT: '100000' }, stdio: 'ignore' });
   for (let i = 0; i < 50; i++) { try { const r = await fetch(`http://127.0.0.1:${PORT}/healthz`); if (r.ok) return child; } catch {} await new Promise(r => setTimeout(r, 100)); }
   throw new Error('Le serveur de test ne démarre pas.');
 }
@@ -43,6 +43,9 @@ after(() => { server.kill(); gateway.server.close(); llm.server.close(); });
 test('santé : agent connecté', async () => {
   const { json } = await api('/api/health');
   assert.equal(json.gateway.ok, true);
+  const credit = await api('/api/credits');
+  assert.equal(credit.json.available, 100000);
+  assert.equal(credit.json.paymentsAvailable, false);
 });
 
 test('bibliothèque vide : CV à revoir, puis continuer sans CV', async () => {
@@ -54,10 +57,13 @@ test('bibliothèque vide : CV à revoir, puis continuer sans CV', async () => {
 });
 
 test('bibliothèque : dépôt d’un PDF, fiche générée puis corrigée', async () => {
+  const before = (await api('/api/credits')).json.balance;
   const bad = await api('/api/cvs', { nom: 'Pas un PDF', data: Buffer.from('bonjour').toString('base64') });
   assert.equal(bad.status, 400);
+  assert.equal((await api('/api/credits')).json.balance, before, 'PDF invalide : pas de débit');
   const added = await api('/api/cvs', { nom: 'CV marketing', data: PDF });
   assert.equal(added.status, 201);
+  assert.equal((await api('/api/credits')).json.balance, before - 10);
   assert.equal(added.json.fiche.titre, 'CV marketing');
   assert.ok(added.json.fiche.faits.length >= 2);
   assert.equal(added.json.fiche.identite, undefined, 'l’identité n’est pas renvoyée au navigateur');
@@ -68,10 +74,40 @@ test('bibliothèque : dépôt d’un PDF, fiche générée puis corrigée', asyn
   assert.equal(pdf.headers.get('content-type'), 'application/pdf');
 });
 
+test('lettre : prix annoncé, débit unique, retour et deux révisions incluses', async () => {
+  const before = (await api('/api/credits')).json.balance;
+  const letterRequest = { requestId: 'letter-idempotent-1', title: 'Stage marketing', company: 'Entreprise A', description: 'Campagnes', exampleIds: [] };
+  const [first, repeated] = await Promise.all([api('/api/letters', letterRequest), api('/api/letters', letterRequest)]);
+  assert.equal(first.status, 201);
+  assert.equal(first.json.id, repeated.json.id, 'deux clics produisent une seule lettre');
+  assert.equal((await api('/api/credits')).json.balance, before - 30);
+  const feedbackRequest = { requestId: 'feedback-idempotent-1', text: 'Plus direct.', global: true };
+  const feedback = await api(`/api/letters/${first.json.id}/feedback`, feedbackRequest);
+  assert.equal(feedback.status, 201);
+  const repeatedFeedback = await api(`/api/letters/${first.json.id}/feedback`, feedbackRequest);
+  assert.equal(repeatedFeedback.json.letter.feedback.length, 1, 'le retour n’est pas appliqué deux fois');
+  assert.equal((await api('/api/credits')).json.balance, before - 30, 'premier retour inclus');
+  const revision = await api('/api/letters', { parentId: first.json.id, title: 'Stage marketing', company: 'Entreprise A' });
+  assert.equal(revision.status, 201);
+  assert.equal((await api('/api/credits')).json.balance, before - 30, 'première révision incluse');
+  const revision2 = await api('/api/letters', { parentId: revision.json.id, title: 'Stage marketing', company: 'Entreprise A' });
+  assert.equal(revision2.status, 201);
+  assert.equal((await api('/api/credits')).json.balance, before - 30, 'deuxième révision incluse');
+  const revision3 = await api('/api/letters', { requestId: 'revision-extra-1', parentId: revision2.json.id, title: 'Stage marketing', company: 'Entreprise A' });
+  assert.equal(revision3.status, 201);
+  assert.equal((await api('/api/credits')).json.balance, before - 40, 'troisième révision à 10 crédits');
+  assert.equal((await api('/api/letters', { requestId: 'revision-extra-1', parentId: revision2.json.id, title: 'Stage marketing', company: 'Entreprise A' })).json.id, revision3.json.id);
+  assert.equal((await api('/api/credits')).json.balance, before - 40, 'nouvel essai sans second débit');
+  assert.equal((await api('/api/letters')).json.letters.length >= 2, true);
+});
+
 test('parcours complet : remplissage, validation unique, confirmation', async () => {
+  const before = (await api('/api/credits')).json.balance;
   const created = await api('/api/applications', { url: 'https://portail.test/offre/1' });
   assert.equal(created.status, 201);
+  assert.equal((await api('/api/credits')).json.reserved, 190, 'navigation réservée avant le travail');
   const review = await waitFor(created.json.id, ['review']);
+  assert.equal((await api('/api/credits')).json.balance, before - 190, 'débit unique quand le dossier est prêt');
   assert.equal(review.report.bouton_envoi, 'Envoyer ma candidature');
   assert.ok(review.events.some(e => e.kind === 'step' && /Nom/.test(e.text)), 'les étapes de l’agent sont visibles');
   assert.ok(review.captures.length >= 1, 'capture conservée au moment de la revue');
@@ -220,10 +256,12 @@ test('CV à revoir : raisons, génération sans invention, utilisation', async (
   const step = await waitFor(created.json.id, ['cv']);
   assert.equal(step.cv.verdict.statut, 'a_revoir');
   assert.match(step.cv.verdict.raisons[0], /anglais/);
+  const beforeGeneration = (await api('/api/credits')).json.balance;
   assert.equal((await api(`/api/applications/${step.id}/cv`, { action: 'generate', instructions: 'Mets en avant le marketing', avecPhoto: true })).status, 200);
   let withProposal;
   for (let i = 0; i < 50 && !(withProposal?.cv?.proposition); i++) { await new Promise(r => setTimeout(r, 100)); withProposal = (await api(`/api/applications/${step.id}`)).json; }
   assert.ok(withProposal.cv.proposition.cvId, 'une proposition de CV est disponible');
+  assert.equal((await api('/api/credits')).json.balance, beforeGeneration - 20, 'CV adapté débité une seule fois après création');
   assert.deepEqual(withProposal.cv.proposition.nonInclus, ['Salesforce'], 'les éléments absents sont signalés, pas ajoutés');
   const proposed = await fetch(`${base}/api/cvs/${withProposal.cv.proposition.cvId}/pdf`);
   assert.equal(proposed.status, 200);

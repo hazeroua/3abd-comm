@@ -12,7 +12,7 @@ export function startFakeLlm() {
       return res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'tool_choice: type "tool" and "any" are not supported for this model.' } }));
     }
     const props = body.output_config?.format?.schema?.properties || {};
-    const tool = props.faits ? 'fiche_cv' : props.cv_id ? 'verdict_cv' : props.non_inclus ? (/collé/.test(body.system || '') ? 'cv_colle' : 'cv_adapte') : null;
+    const tool = props.faits ? 'fiche_cv' : props.cv_id ? 'verdict_cv' : props.non_inclus ? (/collé/.test(body.system || '') ? 'cv_colle' : 'cv_adapte') : props.texte ? 'lettre' : props.consignes ? 'retour' : null;
     const text = JSON.stringify(body.messages);
     stats.calls.push(tool);
     let input;
@@ -26,6 +26,8 @@ export function startFakeLlm() {
         : { cv_id: ids[ids.length - 1], statut: 'bon', score: 86, raisons: ['Orientation marketing cohérente.'], manquants: [] };
     } else if (tool === 'cv_adapte') input = { nom: 'Camille Durand', titre: 'Marketing intern', contact: { email: 'camille.test@example.com', telephone: '0600000000', ville: 'Paris' }, profil: 'Business school student focused on marketing.', formations: [{ intitule: 'Programme Grande École', etablissement: 'École de commerce', dates: '2025-2028', details: [], sources: [1] }], experiences: [{ poste: 'Communication campaign project', organisation: 'School', dates: '2026', puces: ['Analysed a campaign'], sources: [2] }], competences: ['Excel', 'Canva'], langues: ['French', 'English'], non_inclus: ['Salesforce'] };
     else if (tool === 'cv_colle') input = { nom: 'Camille Durand', titre: 'CV collé', contact: { email: '', telephone: '', ville: '' }, profil: 'Profil', formations: [], experiences: [], competences: [], langues: [], non_inclus: [] };
+    else if (tool === 'lettre') input = { texte: 'Madame, je souhaite rejoindre votre équipe marketing.' };
+    else if (tool === 'retour') input = { consignes: 'Ton direct et concret.', analyse: 'Le retour confirme une préférence pour des phrases courtes.', raison: 'Phrases plus courtes' };
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(input) }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } }));
   });

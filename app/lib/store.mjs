@@ -7,13 +7,18 @@ export function createStore(dataDir) {
   const file = join(dataDir, 'dossiers.json');
   let state = { applications: [] };
   if (existsSync(file)) {
-    try { state = JSON.parse(readFileSync(file, 'utf8')); } catch { /* fichier illisible : on repart d'un état vide */ }
+    try { state = JSON.parse(readFileSync(file, 'utf8')); }
+    catch (error) { throw new Error(`Le fichier de données est illisible : arrêt pour éviter de perdre les dossiers et crédits (${error.message}).`); }
   }
   if (!Array.isArray(state.applications)) state.applications = [];
   if (!Array.isArray(state.cvs)) state.cvs = [];
   if (!Array.isArray(state.letterExamples)) state.letterExamples = [];
   if (!Array.isArray(state.letters)) state.letters = [];
   if (!Array.isArray(state.letterPromptVersions)) state.letterPromptVersions = [];
+  if (!state.credit || typeof state.credit !== 'object') state.credit = {};
+  if (!Array.isArray(state.credit.entries)) state.credit.entries = [];
+  if (!Array.isArray(state.credit.reservations)) state.credit.reservations = [];
+  if (!Array.isArray(state.credit.usage)) state.credit.usage = [];
 
   function persist() {
     const temp = `${file}.tmp`;
@@ -49,6 +54,7 @@ export function createStore(dataDir) {
     removeLetterExample(id) { state.letterExamples = state.letterExamples.filter(item => item.id !== id); persist(); },
     addLetter(item) { state.letters.push(item); persist(); return item; },
     addLetterPromptVersion(item) { state.letterPromptVersions.push(item); persist(); return item; },
+    credit: () => state.credit,
   };
 }
 

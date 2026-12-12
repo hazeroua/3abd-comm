@@ -74,6 +74,10 @@ export function createLetterService({ store, llm }) {
   function getLetter(id) { return store.letters().find(v => v.id === id) || null; }
 
   async function generate(input) {
+    if (input.requestId) {
+      const existing = store.letters().find(letter => letter.requestId === input.requestId);
+      if (existing) return existing;
+    }
     if (!llm.enabled) throw new Error('Modèle de lettres non configuré.');
     const app = input.applicationId ? store.get(input.applicationId) : null;
     if (input.applicationId && !app) throw new Error('Offre introuvable.');
@@ -96,13 +100,17 @@ export function createLetterService({ store, llm }) {
       content: JSON.stringify({ offre: offer, faits_confirmes: [...new Set(facts)].slice(0, 100), prompt_global_version: prompt.version, prompt_global: prompt.markdown.slice(0, 16000), evolution_recente: store.letterPromptVersions().slice(-10).map(v => ({ version: v.version, raison: v.reason, analyse: v.analysis })), exemples: examples.map(e => ({ titre: e.title, contexte: e.context, texte: e.text.slice(0, 6000) })), revision: parent ? { texte_precedent: parent.text, retour: feedback } : null, consigne_locale: optional(input.instructions, 2000) }),
       schema: letterSchema,
     });
-    const item = { id: randomUUID(), createdAt: today(), applicationId: app?.id || null, offer, text: required(result.texte, 'La lettre générée', MAX_LETTER), promptVersion: prompt.version, exampleIds: examples.map(e => e.id), examplesUsed: examples.map(e => ({ id: e.id, title: e.title, text: e.text })), parentId: parent?.id || null, feedback: [] };
+    const item = { id: randomUUID(), requestId: input.requestId || null, createdAt: today(), applicationId: app?.id || null, offer, text: required(result.texte, 'La lettre générée', MAX_LETTER), promptVersion: prompt.version, exampleIds: examples.map(e => e.id), examplesUsed: examples.map(e => ({ id: e.id, title: e.title, text: e.text })), parentId: parent?.id || null, feedback: [] };
     return store.addLetter(item);
   }
 
   async function addFeedback(id, input) {
     const letter = getLetter(id);
     if (!letter) throw new Error('Lettre introuvable.');
+    if (input.requestId) {
+      const existing = letter.feedback.find(f => f.requestId === input.requestId);
+      if (existing) return { letter, prompt: existing.promptVersion ? getPrompt(existing.promptVersion) : null };
+    }
     const text = required(input.text, 'Le retour', 3000);
     const global = Boolean(input.global);
     let updatedPrompt = null;
@@ -121,7 +129,7 @@ export function createLetterService({ store, llm }) {
       if (current(store).version !== base.version) throw new Error('Le prompt a changé pendant l’analyse. Réessaie ce retour.');
       updatedPrompt = addPrompt(store, { body: promptBody(instructions, analysis), source: `Retour sur la lettre ${id.slice(0, 8)}`, reason, analysis });
     }
-    const feedback = { id: randomUUID(), text, global, createdAt: today(), promptVersion: updatedPrompt?.version || null };
+    const feedback = { id: randomUUID(), requestId: input.requestId || null, text, global, createdAt: today(), promptVersion: updatedPrompt?.version || null };
     letter.feedback.push(feedback);
     store.save();
     return { letter, prompt: updatedPrompt };
