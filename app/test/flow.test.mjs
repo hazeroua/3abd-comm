@@ -7,14 +7,17 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFakeGateway } from './fake-gateway.mjs';
 import { startFakeLlm } from './fake-llm.mjs';
+import { renderCvPdf } from '../lib/cv.mjs';
+import sharp from 'sharp';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 let gateway; let server; let base; let llm; const dataDir = mkdtempSync(join(tmpdir(), '3abd-'));
 const PORT = 4391;
 
-function startServer() {
+async function startServer() {
   const child = spawn(process.execPath, ['server.mjs'], { cwd: appDir, env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token, DASHBOARD_PASSWORD: '', CAPTURE_EVERY_MS: '200', ANTHROPIC_API_KEY: 'test', ANTHROPIC_BASE_URL: llm.url }, stdio: 'ignore' });
-  return new Promise(resolve => setTimeout(() => resolve(child), 600));
+  for (let i = 0; i < 50; i++) { try { const r = await fetch(`http://127.0.0.1:${PORT}/healthz`); if (r.ok) return child; } catch {} await new Promise(r => setTimeout(r, 100)); }
+  throw new Error('Le serveur de test ne démarre pas.');
 }
 const api = async (path, body) => {
   const r = await fetch(base + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
@@ -30,8 +33,9 @@ async function waitFor(id, statuses, timeout = 8000) {
   throw new Error(`statut attendu ${statuses} non atteint`);
 }
 
-const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+let PDF;
 before(async () => {
+  PDF = (await renderCvPdf({ nom: 'Camille Durand', titre: 'Stage marketing', contact: { email: 'camille@example.com', ville: 'Paris' }, profil: 'Étudiante en école de commerce.', experiences: [{ poste: 'Assistante marketing', organisation: 'Studio', dates: '2025', puces: ['Campagnes et analyses'] }], formations: [{ intitule: 'Programme Grande École', etablissement: 'École', dates: '2024-2027', details: ['Commerce'] }], competences: ['Excel', 'Canva'] })).toString('base64');
   gateway = await startFakeGateway({ delayMs: 20 }); llm = await startFakeLlm(); server = await startServer(); base = `http://127.0.0.1:${PORT}`;
 });
 after(() => { server.kill(); gateway.server.close(); llm.server.close(); });
@@ -118,7 +122,7 @@ test('sans confirmation claire : envoi incertain, pas de relance', async () => {
 
 test('redémarrage : les dossiers survivent', async () => {
   const before = (await api('/api/applications')).json.length;
-  server.kill(); server = await startServer();
+  const stopped = new Promise(resolve => server.once('exit', resolve)); server.kill(); await stopped; server = await startServer();
   const afterList = (await api('/api/applications')).json;
   assert.equal(afterList.length, before);
 });
@@ -210,17 +214,20 @@ test('CV bon : choisi, figé, dépôt demandé par l’agent', async () => {
 });
 
 test('CV à revoir : raisons, génération sans invention, utilisation', async () => {
+  const image = await sharp({ create: { width: 200, height: 200, channels: 3, background: '#448877' } }).png().toBuffer();
+  assert.equal((await api('/api/photo', { data: image.toString('base64') })).status, 200);
   const created = await api('/api/applications', { url: 'https://portail.test/anglais/cv' });
   const step = await waitFor(created.json.id, ['cv']);
   assert.equal(step.cv.verdict.statut, 'a_revoir');
   assert.match(step.cv.verdict.raisons[0], /anglais/);
-  assert.equal((await api(`/api/applications/${step.id}/cv`, { action: 'generate', instructions: 'Mets en avant le marketing' })).status, 200);
+  assert.equal((await api(`/api/applications/${step.id}/cv`, { action: 'generate', instructions: 'Mets en avant le marketing', avecPhoto: true })).status, 200);
   let withProposal;
   for (let i = 0; i < 50 && !(withProposal?.cv?.proposition); i++) { await new Promise(r => setTimeout(r, 100)); withProposal = (await api(`/api/applications/${step.id}`)).json; }
   assert.ok(withProposal.cv.proposition.cvId, 'une proposition de CV est disponible');
   assert.deepEqual(withProposal.cv.proposition.nonInclus, ['Salesforce'], 'les éléments absents sont signalés, pas ajoutés');
   const proposed = await fetch(`${base}/api/cvs/${withProposal.cv.proposition.cvId}/pdf`);
   assert.equal(proposed.status, 200);
+  assert.ok(Buffer.from(await proposed.arrayBuffer()).includes(Buffer.from('/Subtype /Image')), 'le CV proposé contient la photo');
   assert.equal((await api(`/api/applications/${step.id}/cv`, { action: 'use', cvId: withProposal.cv.proposition.cvId })).status, 200);
   const review = await waitFor(step.id, ['review']);
   assert.equal(review.cv.cvId, withProposal.cv.proposition.cvId);
