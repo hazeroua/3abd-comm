@@ -23,7 +23,8 @@ sleep 1
 ) &
 
 x11vnc -display :99 -forever -shared -nopw -localhost -rfbport 5900 -quiet -noxdamage -add_keysyms &  # -add_keysyms : accents des claviers AZERTY
-websockify --web /usr/share/novnc 0.0.0.0:6080 localhost:5900 &
+websockify --web /usr/share/novnc 127.0.0.1:6081 localhost:5900 &
+python3 /opt/bureau/gate.py &   # :6080, réservé à l'agent et au dashboard (ALLOWED_HOSTS)
 python3 /opt/bureau/cdp-proxy.py &
 
 # Sonde de santé et dépôt des fichiers à joindre (port 8080, réseau privé, jeton).

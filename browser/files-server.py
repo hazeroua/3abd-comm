@@ -6,6 +6,7 @@ Joignable uniquement par le réseau privé Railway, et protégé par un jeton pa
 l'étudiant (en prenant la main) peuvent les sélectionner.
 """
 import hmac, http.server, os, re, socketserver
+from allow import allowed
 
 FILES_DIR = os.environ.get("FILES_DIR", "/data/files")
 TOKEN = os.environ.get("BROWSER_FILES_TOKEN", "")
@@ -26,6 +27,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._reply(200, "ok")
 
     def do_PUT(self):
+        if not allowed(self.client_address[0]):
+            return self._reply(403, "machine non autorisée")
         match = re.fullmatch(r"/files/([A-Za-z0-9][A-Za-z0-9._ -]{0,120}\.pdf)", self.path)
         given = self.headers.get("Authorization", "").removeprefix("Bearer ")
         if not TOKEN or not hmac.compare_digest(given, TOKEN):

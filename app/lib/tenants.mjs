@@ -28,11 +28,13 @@ export function cleanProfile(input = {}) {
 }
 export const profileComplete = profile => REQUIRED.every(field => String(profile?.[field] || '').trim());
 
-export function createTenants({ dataDir, gateway, llm, cvService, browserFiles, captureEveryMs, resizeOnControl, log = console.log }) {
+export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = null, llm, cvService, captureEveryMs, resizeOnControl, log = console.log }) {
   const root = join(dataDir, 'users');
   mkdirSync(root, { recursive: true });
-  const lane = createLane();
   const cache = new Map();
+  // Sans machine (agent fermé), l'agent et le dépôt de fichiers sont simplement indisponibles.
+  const noGateway = makeGateway({});
+  const noFiles = makeBrowserFiles({});
   const dirOf = userId => {
     if (!/^[0-9a-f-]{36}$/.test(userId)) throw new Error('Identifiant de compte invalide.');
     return join(root, userId);
@@ -47,7 +49,16 @@ export function createTenants({ dataDir, gateway, llm, cvService, browserFiles, 
     const credits = createCredits(store, { welcomeCredits: 0 });
     const profileFile = join(dir, 'profile.json');
     const readProfile = () => { try { return JSON.parse(readFileSync(profileFile, 'utf8')); } catch { return cleanProfile({}); } };
-    const tenant = { userId, dir, store, credits };
+    const tenant = { userId, dir, store, credits, rt: null, lane: createLane() };
+    // L'agent et le navigateur sont ceux de la machine de cet étudiant (tenant.rt), jamais ceux d'un autre.
+    const viaCell = (pick, fallback) => new Proxy({}, { get(_, key) {
+      const target = (tenant.rt && pick(tenant.rt)) || fallback;
+      const value = target[key];
+      return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    const gateway = viaCell(rt => rt.gateway, noGateway);
+    const browserFiles = viaCell(rt => rt.browserFiles, noFiles);
+    tenant.gateway = gateway;
     tenant.profile = readProfile;
     tenant.saveProfile = input => {
       const profile = cleanProfile(input);
@@ -58,7 +69,13 @@ export function createTenants({ dataDir, gateway, llm, cvService, browserFiles, 
     tenant.letterService = createLetterService({ store, llm });
     tenant.orchestrator = createOrchestrator({
       store, gateway, profile: readProfile, cvService, browserFiles, photoService: tenant.photoService, credits,
-      captureEveryMs, resizeOnControl, lane, runInContext: work => tenantContext.run(tenant, work), log,
+      captureEveryMs, resizeOnControl, lane: tenant.lane, log,
+      // Avant chaque travail de l'agent : on réveille la machine de l'étudiant si elle dort.
+      runInContext: work => tenantContext.run(tenant, async () => {
+        if (cells && tenant.rt && !tenant.rt.legacy) { try { await cells.wake(userId); } catch (error) { log(`[3abd] réveil de la machine impossible : ${error.message}`); } }
+        cells?.touch(userId);
+        return work();
+      }),
     });
     tenant.pendingCharges = new Map();
     cache.set(userId, tenant);
@@ -66,8 +83,9 @@ export function createTenants({ dataDir, gateway, llm, cvService, browserFiles, 
   }
 
   return {
-    lane,
     open,
+    loaded: userId => cache.get(userId) || null,
+    lanes: () => [...cache.values()].map(t => t.lane),
     has: userId => existsSync(dirOf(userId)),
     // Résumé sans contenu personnel pour le cockpit admin.
     summary(userId) {

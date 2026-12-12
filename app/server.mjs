@@ -17,7 +17,9 @@ import { createTenants, tenantContext, currentTenant } from './lib/tenants.mjs';
 import { createAccounts } from './lib/accounts.mjs';
 import { createAdmin } from './lib/admin.mjs';
 import { send, readJson, security } from './lib/http.mjs';
-import { hashPassword, normalizeEmail } from './lib/auth.mjs';
+import { hashPassword, normalizeEmail, createSealer } from './lib/auth.mjs';
+import { createRailway } from './lib/railway.mjs';
+import { createCells } from './lib/cells.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -25,8 +27,6 @@ const production = env.NODE_ENV === 'production';
 const port = Number(env.PORT || 4180);
 const dataDir = env.DATA_DIR || join(here, '..', '.data');
 const profilePath = env.PROFILE_PATH || join(here, 'config', 'profil-fictif.json');
-// Bureau distant (noVNC) du navigateur de l'agent, relayé derrière l'authentification.
-const vncUrl = env.BROWSER_VNC_URL ? new URL(env.BROWSER_VNC_URL) : null;
 const AGENT_LOCKED = 'L’agent de candidature n’est pas encore ouvert pour ton compte. Tu peux déjà préparer ton profil, tes CV et tes lettres : on te prévient dès qu’il est disponible.';
 
 const intEnv = (name, fallback, max) => {
@@ -42,15 +42,27 @@ const db = await createDb({ url: env.DATABASE_URL, file: env.DATABASE_URL ? null
 const mailer = createMailer({ env, dataDir, db });
 // Les coûts de modèle sont imputés à l'espace étudiant en cours (contexte asynchrone).
 const record = info => currentTenant()?.credits.record(info);
-const gateway = createGateway({ url: env.OPENCLAW_GATEWAY_URL, token: env.OPENCLAW_GATEWAY_TOKEN, profile: env.OPENCLAW_BROWSER_PROFILE || 'openclaw', modelForPricing: env.OPENCLAW_BILLING_MODEL || 'claude-sonnet-5-5', onUsage: record });
+// Chaque étudiant a sa machine (agent + navigateur) : ces fabriques créent les clients vers une machine.
+const makeGateway = options => createGateway({ ...options, modelForPricing: env.OPENCLAW_BILLING_MODEL || 'claude-sonnet-5-5', onUsage: record });
+const makeBrowserFiles = options => createBrowserFiles(options);
 const llm = createLlm({ apiKey: env.ANTHROPIC_API_KEY, model: env.CV_MODEL || 'claude-sonnet-5-5', baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com', onUsage: record });
 const cvService = llm.enabled ? createCvService({ llm }) : null;
-const browserFiles = createBrowserFiles({ filesUrl: env.BROWSER_FILES_URL, token: env.BROWSER_FILES_TOKEN, cdpUrl: env.BROWSER_CDP_URL });
-const tenants = createTenants({ dataDir, gateway, llm, cvService, browserFiles, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !vncUrl });
-const accounts = createAccounts({ db, mailer, tenants, env, welcomeCredits, welcomeCap });
-const admin = createAdmin({ db, accounts, tenants, gateway, mailer, env, welcomeCredits, welcomeCap });
+const railway = createRailway({ token: env.RAILWAY_API_TOKEN, projectToken: env.RAILWAY_PROJECT_TOKEN, projectId: env.RAILWAY_PROJECT_ID, environmentId: env.RAILWAY_ENVIRONMENT_ID, endpoint: env.RAILWAY_API_URL });
+const vncSockets = new Set();
+// Une machine est « au repos » si son agent ne travaille pas, que personne n'a la main et que son bureau est fermé.
+function machineIdle(userId) {
+  const tenant = tenants.loaded(userId);
+  if ([...vncSockets].some(entry => entry.user.id === userId)) return false;
+  if (!tenant) return true;
+  return !tenant.lane.busy && !tenant.lane.queue.length && !tenant.store.all().some(item => ['running', 'sending', 'control'].includes(item.status));
+}
+const cells = createCells({ db, railway, sealer: createSealer(env.SECRETS_KEY || env.SESSION_SECRET || 'dev-local-uniquement'), env, makeGateway, makeBrowserFiles, isIdle: machineIdle });
+const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
+const accounts = createAccounts({ db, mailer, tenants, cells, env, welcomeCredits, welcomeCap });
+const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCredits, welcomeCap });
 await admin.bootstrap();
 await bootstrapDemo();
+cells.recover().catch(error => console.log(`3abd machines : reprise impossible — ${error.message}`));
 setInterval(() => db.purgeExpiredSessions().catch(() => {}), 3_600_000).unref();
 
 // Compte de démonstration : reprend les données du prototype mono-utilisateur, adresse confirmée, agent autorisé.
@@ -91,10 +103,9 @@ function cvView(cv) {
   return { id: cv.id, nom: cv.nom, origine: cv.origine, ajouteLe: cv.ajouteLe, taille: cv.taille, fiche: cv.fiche ? { ...cv.fiche, identite: undefined } : null, ficheValidee: cv.ficheValidee, diagnostic: cv.diagnostic || null, avecPhoto: Boolean(cv.avecPhoto) };
 }
 
-// Bureau distant : réservé à l'étudiant dont l'agent travaille en ce moment ou qui a la main.
-const VNC_STATES = new Set(['running', 'sending', 'control']);
-const vncAllowed = (user, tenant) => Boolean(vncUrl && user.agentEnabled && tenant.store.all().some(item => VNC_STATES.has(item.status)));
-async function proxyVnc(request, response, upstreamPath) {
+// Bureau distant : seulement celui de la machine de l'étudiant connecté, et seulement quand elle tourne.
+const vncAllowed = (user, tenant) => Boolean(user.agentEnabled && tenant.rt?.vncUrl && (tenant.rt.legacy || cells.isAwake(user.id)));
+async function proxyVnc(request, response, upstreamPath, vncUrl) {
   if (request.method !== 'GET') return send(response, 405, 'Méthode non autorisée.');
   try {
     const upstream = await fetch(new URL(upstreamPath, vncUrl), { signal: AbortSignal.timeout(15000) });
@@ -135,8 +146,24 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
     return letters.filter(x => { let candidate = x; while (candidate.parentId) { const parent = letters.find(y => y.id === candidate.parentId); if (!parent) break; candidate = parent; } return candidate.id === rootId; });
   }
 
-  if (path === '/api/session') return send(response, 200, { ok: true, vnc: Boolean(vncUrl), cv: Boolean(cvService), depotAuto: browserFiles.enabled, agentEnabled: user.agentEnabled });
-  if (path === '/api/health') return send(response, 200, { gateway: user.agentEnabled ? await gateway.health() : { ok: false, reason: 'agent non ouvert pour ce compte' }, busy: orchestrator.isBusy(), queue: orchestrator.queueLength() });
+  if (path === '/api/session') return send(response, 200, { ok: true, vnc: Boolean(tenant.rt?.vncUrl), cv: Boolean(cvService), depotAuto: Boolean(tenant.rt?.browserFiles.enabled), agentEnabled: user.agentEnabled });
+  if (path === '/api/health') {
+    // Ne réveille jamais la machine : une machine en veille est signalée comme telle.
+    const machine = user.agentEnabled ? await cells.state(user) : { status: 'none' };
+    const gatewayState = !user.agentEnabled ? { ok: false, reason: 'agent non ouvert pour ce compte' }
+      : !tenant.rt ? { ok: false, reason: 'machine en préparation' }
+      : !tenant.rt.legacy && !cells.isAwake(user.id) ? { ok: false, sleeping: true, reason: 'machine en veille : elle démarre au lancement de l’agent' }
+      : await tenant.rt.gateway.health();
+    return send(response, 200, { gateway: gatewayState, machine, busy: orchestrator.isBusy(), queue: orchestrator.queueLength() });
+  }
+  if (path === '/api/machine' && request.method === 'GET') return send(response, 200, await cells.state(user));
+  if (path === '/api/machine/wake' && request.method === 'POST') {
+    if (!user.agentEnabled) return send(response, 403, { error: AGENT_LOCKED, code: 'AGENT_LOCKED' });
+    if (!tenant.rt) return send(response, 409, { error: 'Ta machine est en cours de préparation. Réessaie dans quelques minutes.' });
+    if (!tenant.rt.legacy && !cells.isAwake(user.id)) cells.wake(user.id).catch(error => console.log(`3abd machines : réveil impossible — ${error.message}`));
+    cells.touch(user.id);
+    return send(response, 202, await cells.state(user));
+  }
   if (path === '/api/stream') {
     response.writeHead(200, { ...security, 'content-type': 'text/event-stream', connection: 'keep-alive' });
     response.write('retry: 3000\n\n');
@@ -244,6 +271,7 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
   }
   if (path === '/api/applications' && request.method === 'POST') {
     if (!user.agentEnabled) return send(response, 403, { error: AGENT_LOCKED, code: 'AGENT_LOCKED' });
+    if (!tenant.rt) return send(response, 409, { error: 'Ta machine est en cours de préparation. Réessaie dans quelques minutes.', code: 'MACHINE_NOT_READY' });
     const { url: offerUrl } = await readJson(request);
     try { const parsed = new URL(String(offerUrl || '')); if (!/^https?:$/.test(parsed.protocol)) throw new Error(); }
     catch { return send(response, 400, { error: 'Entre un lien http ou https valide.' }); }
@@ -298,12 +326,16 @@ const server = http.createServer(async (request, response) => {
     if (path.startsWith('/vnc/')) {
       const current = await accounts.currentUser(request);
       if (!current || !current.user.emailVerifiedAt) return send(response, 401, 'Connexion requise.');
-      if (!vncAllowed(current.user, tenants.open(current.user.id))) return send(response, 403, 'Le bureau distant est disponible seulement pendant que l’agent travaille sur un de tes dossiers.');
-      return proxyVnc(request, response, path.slice('/vnc'.length) + url.search);
+      const tenant = tenants.open(current.user.id);
+      tenant.rt = await cells.runtime(current.user);
+      if (!vncAllowed(current.user, tenant)) return send(response, 403, 'Ta machine est en veille ou pas encore prête. Ouvre « Ma machine » pour la démarrer.');
+      cells.touch(current.user.id);
+      return proxyVnc(request, response, path.slice('/vnc'.length) + url.search, tenant.rt.vncUrl);
     }
     if (path.startsWith('/api/')) {
       const context = await accounts.handle(request, response, path);
       if (!context) return;
+      context.tenant.rt = await cells.runtime(context.user);
       return await tenantContext.run(context.tenant, () => handleTenantApi(request, response, url, path, context));
     }
     if (request.method === 'GET') {
@@ -323,9 +355,7 @@ const server = http.createServer(async (request, response) => {
   }
 });
 
-// Flux WebSocket de noVNC : relayé vers websockify, seulement pour l'étudiant autorisé à voir le navigateur.
-// La connexion est coupée dès que le navigateur passe à un autre étudiant.
-const vncSockets = new Set();
+// Flux WebSocket de noVNC : relayé vers le bureau de la machine de l'étudiant connecté, et à aucune autre.
 setInterval(() => {
   for (const entry of vncSockets) if (!vncAllowed(entry.user, entry.tenant)) entry.close();
 }, 1000).unref();
@@ -333,13 +363,16 @@ server.on('upgrade', async (request, socket, head) => {
   const refuse = code => socket.end(`HTTP/1.1 ${code}\r\nConnection: close\r\n\r\n`);
   try {
     const path = new URL(request.url, 'http://localhost').pathname;
-    if (!vncUrl || path !== '/vnc/websockify') return refuse('404 Not Found');
+    if (path !== '/vnc/websockify') return refuse('404 Not Found');
     const origin = request.headers.origin;
     if (origin && new URL(origin).host !== request.headers.host) return refuse('403 Forbidden');
     const current = await accounts.currentUser(request);
     if (!current || !current.user.emailVerifiedAt) return refuse('401 Unauthorized');
     const tenant = tenants.open(current.user.id);
+    tenant.rt = await cells.runtime(current.user);
     if (!vncAllowed(current.user, tenant)) return refuse('403 Forbidden');
+    const vncUrl = tenant.rt.vncUrl;
+    cells.touch(current.user.id);
     const upstream = net.connect(Number(vncUrl.port || 80), vncUrl.hostname, () => {
       const headers = Object.entries(request.headers)
         .filter(([name]) => !['host', 'cookie', 'origin'].includes(name))
@@ -348,14 +381,14 @@ server.on('upgrade', async (request, socket, head) => {
       if (head?.length) upstream.write(head);
       socket.pipe(upstream).pipe(socket);
     });
-    const entry = { user: current.user, tenant, close: () => { socket.destroy(); upstream.destroy(); vncSockets.delete(entry); } };
+    const entry = { user: current.user, tenant, close: () => { socket.destroy(); upstream.destroy(); vncSockets.delete(entry); cells.touch(current.user.id); } };
     vncSockets.add(entry);
     upstream.on('error', entry.close); socket.on('error', entry.close); socket.on('close', entry.close);
     upstream.setTimeout(0); socket.setTimeout(0);
   } catch { refuse('500 Internal Server Error'); }
 });
 
-server.on('listening', () => console.log(`3abd dashboard : ${server.address().address} port ${port}, données ${dataDir}, gateway ${env.OPENCLAW_GATEWAY_URL ? 'configuré' : 'non configuré'}, e-mails ${mailer.transport}`));
+server.on('listening', () => console.log(`3abd dashboard : ${server.address().address} port ${port}, données ${dataDir}, e-mails ${mailer.transport}, machines par étudiant ${railway.enabled ? 'activées' : 'désactivées (RAILWAY_API_TOKEN absent)'}`));
 server.once('error', error => {
   if (error.code !== 'EAFNOSUPPORT') throw error;
   server.listen(port, '0.0.0.0');
@@ -364,11 +397,7 @@ server.listen(port, '::');
 
 // Contrôles au démarrage, visibles dans les journaux (sans aucun secret).
 setTimeout(async () => {
-  const health = await gateway.health();
-  console.log(`3abd dashboard : agent OpenClaw ${health.ok ? 'connecté' : `indisponible — ${health.reason}`}`);
   console.log(`3abd dashboard : rubrique CV ${cvService ? `active (modèle ${llm.model})` : 'sans modèle (ANTHROPIC_API_KEY absent)'}`);
-  if (browserFiles.enabled) {
-    try { const r = await fetch(env.BROWSER_FILES_URL, { signal: AbortSignal.timeout(5000) }); console.log(`3abd dashboard : dépôt de fichiers ${r.ok ? 'joignable' : `HTTP ${r.status}`}`); }
-    catch (error) { console.log(`3abd dashboard : dépôt de fichiers injoignable — ${error.message}`); }
-  } else console.log('3abd dashboard : dépôt automatique du CV désactivé (variables BROWSER_FILES_* manquantes)');
+  const list = await cells.list().catch(() => []);
+  console.log(`3abd machines : ${list.length} machine(s) étudiante(s) enregistrée(s)`);
 }, 3000).unref();

@@ -30,14 +30,13 @@ function upgrade(cookie) {
   });
 }
 
-test('bureau distant : rien sans connexion, ni pour un autre étudiant, seulement pendant le travail de l’agent', async () => {
+test('bureau distant : rien sans connexion, ni pour un autre étudiant ; chacun n’atteint que sa machine', async () => {
   assert.equal((await fetch(`${base}/vnc/vnc_lite.html`)).status, 401);
   assert.equal((await fetch(`${base}/api/photo/original`)).status, 401, 'la photo est protégée par la connexion');
   assert.match(await upgrade(), /401/);
   assert.equal(upgrades, 0, 'aucun flux VNC ouvert sans connexion');
   const demo = await loginDemo(app);
   const other = await signupVerified(app, 'autre@3abd.test');
-  assert.equal((await fetch(`${base}/vnc/vnc_lite.html`, { headers: { cookie: demo.cookie } })).status, 403, 'pas de bureau quand l’agent ne travaille pas');
   const created = await demo.call('/api/applications', { url: 'https://portail.test/offre/vnc' });
   assert.equal(created.status, 201);
   for (let i = 0; i < 50; i++) { if ((await demo.call(`/api/applications/${created.json.id}`)).json.status === 'running') break; await new Promise(r => setTimeout(r, 40)); }

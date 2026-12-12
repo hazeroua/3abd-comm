@@ -67,6 +67,11 @@ CREATE TABLE IF NOT EXISTS events (
   at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS events_type_at ON events(type, at);
+CREATE TABLE IF NOT EXISTS cells (
+  user_id uuid PRIMARY KEY,
+  data jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS email_log (
   id uuid PRIMARY KEY,
   user_id uuid,
@@ -151,6 +156,11 @@ async function createPgDb(url) {
     listAudit: async (limit = 200) => (await q('SELECT * FROM admin_audit ORDER BY at DESC LIMIT $1', [limit])).rows.map(r => ({ id: r.id, adminId: r.admin_id, action: r.action, targetUserId: r.target_user_id, reason: r.reason, details: r.details, at: iso(r.at) })),
     event: (userId, type, data = null) => q('INSERT INTO events (user_id, type, data) VALUES ($1,$2,$3)', [userId || null, type, data ? JSON.stringify(data) : null]),
     listEvents: async sinceIso => (await q('SELECT user_id, type, data, at FROM events WHERE at >= $1 ORDER BY at', [sinceIso])).rows.map(r => ({ userId: r.user_id, type: r.type, data: r.data, at: iso(r.at) })),
+    // Machines des étudiants : un document par compte (identifiants Railway, état, jetons chiffrés).
+    getCell: async userId => (await one('SELECT data FROM cells WHERE user_id = $1', [userId]))?.data || null,
+    listCells: async () => (await q('SELECT data FROM cells')).rows.map(r => r.data),
+    saveCell: (userId, data) => q('INSERT INTO cells (user_id, data, updated_at) VALUES ($1, $2, now()) ON CONFLICT (user_id) DO UPDATE SET data = $2, updated_at = now()', [userId, JSON.stringify(data)]),
+    deleteCell: userId => q('DELETE FROM cells WHERE user_id = $1', [userId]),
     emailLog: e => q('INSERT INTO email_log (id, user_id, purpose, ok, error) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), e.userId || null, e.purpose, e.ok, e.error || null]),
     listEmailLog: async sinceIso => (await q('SELECT user_id, purpose, ok, error, at FROM email_log WHERE at >= $1 ORDER BY at DESC', [sinceIso])).rows.map(r => ({ userId: r.user_id, purpose: r.purpose, ok: r.ok, error: r.error, at: iso(r.at) })),
     close: () => pool.end(),
@@ -159,13 +169,14 @@ async function createPgDb(url) {
 
 function createMemoryDb(file) {
   const users = new Map(); const admins = new Map(); const sessions = new Map(); const tokens = new Map();
-  const auditRows = []; const events = []; const emails = [];
+  const auditRows = []; const events = []; const emails = []; const cells = new Map();
   const nowIso = () => new Date().toISOString();
   const clone = x => (x ? { ...x } : null);
   // Développement local : la base est recopiée dans un fichier pour survivre aux redémarrages.
   if (file && existsSync(file)) {
     const saved = JSON.parse(readFileSync(file, 'utf8'));
     for (const [map, list, key] of [[users, saved.users, 'id'], [admins, saved.admins, 'id'], [sessions, saved.sessions, 'tokenHash'], [tokens, saved.tokens, 'tokenHash']]) for (const row of list || []) map.set(row[key], row);
+    for (const cell of saved.cells || []) cells.set(cell.userId, cell);
     auditRows.push(...(saved.audit || [])); events.push(...(saved.events || [])); emails.push(...(saved.emails || []));
   }
   let pending = null;
@@ -173,7 +184,7 @@ function createMemoryDb(file) {
     if (!file || pending) return;
     pending = setImmediate(() => {
       pending = null;
-      writeFileSync(`${file}.tmp`, JSON.stringify({ users: [...users.values()], admins: [...admins.values()], sessions: [...sessions.values()], tokens: [...tokens.values()], audit: auditRows, events, emails }));
+      writeFileSync(`${file}.tmp`, JSON.stringify({ users: [...users.values()], admins: [...admins.values()], sessions: [...sessions.values()], tokens: [...tokens.values()], cells: [...cells.values()], audit: auditRows, events, emails }));
       renameSync(`${file}.tmp`, file);
     });
   };
@@ -223,12 +234,16 @@ function createMemoryDb(file) {
     listAudit: async (limit = 200) => [...auditRows].reverse().slice(0, limit),
     async event(userId, type, data = null) { events.push({ userId: userId || null, type, data, at: nowIso() }); },
     listEvents: async sinceIso => events.filter(e => e.at >= sinceIso),
+    getCell: async userId => (cells.has(userId) ? structuredClone(cells.get(userId)) : null),
+    listCells: async () => [...cells.values()].map(c => structuredClone(c)),
+    async saveCell(userId, data) { cells.set(userId, structuredClone({ ...data, userId })); },
+    async deleteCell(userId) { cells.delete(userId); },
     async emailLog(e) { emails.push({ ...e, at: nowIso() }); },
     listEmailLog: async sinceIso => emails.filter(e => e.at >= sinceIso).reverse(),
     async close() {},
   };
   // Chaque écriture est recopiée sur le fichier local.
-  for (const name of ['createUser', 'updateUser', 'claimWelcome', 'createAdmin', 'updateAdmin', 'createSession', 'touchSession', 'setSessionMfa', 'deleteSession', 'deleteSubjectSessions', 'purgeExpiredSessions', 'createToken', 'useToken', 'expireUserTokens', 'audit', 'event', 'emailLog']) {
+  for (const name of ['createUser', 'updateUser', 'claimWelcome', 'createAdmin', 'updateAdmin', 'createSession', 'touchSession', 'setSessionMfa', 'deleteSession', 'deleteSubjectSessions', 'purgeExpiredSessions', 'createToken', 'useToken', 'expireUserTokens', 'audit', 'event', 'emailLog', 'saveCell', 'deleteCell']) {
     const original = db[name];
     db[name] = async (...args) => { const result = await original(...args); persist(); return result; };
   }

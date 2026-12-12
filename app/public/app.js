@@ -8,6 +8,8 @@ let authScreen = null;
 let authState = { error: '', notice: '', email: '' };
 let authToken = null;
 let profileData = null;
+let machine = null; // état de la machine personnelle (navigateur + agent) de l'étudiant
+let machinePoll = null;
 let view = 'new';
 let currentId = null;
 let current = null;
@@ -101,7 +103,8 @@ async function refreshHealth() {
   try {
     const h = await api('/api/health', { silent: true });
     const el = document.getElementById('health');
-    el.innerHTML = `<span class="health-dot ${h.gateway.ok ? 'ok' : 'ko'}"></span><span>${h.gateway.ok ? (h.busy ? 'Agent au travail' : 'Agent connecté') : 'Agent indisponible'}</span>`;
+    const label = h.gateway.ok ? (h.busy ? 'Agent au travail' : 'Agent connecté') : h.gateway.sleeping ? 'Machine en veille' : h.machine?.status === 'creating' || h.machine?.status === 'starting' ? 'Machine en préparation' : 'Agent indisponible';
+    el.innerHTML = `<span class="health-dot ${h.gateway.ok ? 'ok' : h.gateway.sleeping ? '' : 'ko'}"></span><span>${label}</span>`;
     el.title = h.gateway.ok ? '' : h.gateway.reason;
   } catch { /* géré par api() */ }
 }
@@ -115,6 +118,7 @@ function render() {
   if (authScreen) { appRoot.innerHTML = renderAuth(authScreen, { ...authState, me }); return; }
   updateIdentity();
   if (view === 'new') appRoot.innerHTML = renderNew();
+  else if (view === 'machine') appRoot.innerHTML = renderMachine();
   else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData) : skeleton();
   else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
   else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action', 'cv'].includes(i.status)));
@@ -139,6 +143,38 @@ function updateIdentity() {
   const note = document.getElementById('sidebar-note');
   if (note) note.textContent = me.user.agentEnabled ? 'Rien n’est envoyé sans ta validation.' : 'Agent bientôt disponible pour ton compte. Prépare déjà ton profil, tes CV et tes lettres.';
 }
+// ——— Ma machine : le navigateur personnel de l'étudiant (connexion Google, portails) ———
+function renderMachine() {
+  const m = machine;
+  const intro = `${heading('MA MACHINE', 'Ton navigateur, à toi seul.', 'L’agent travaille sur une machine qui t’est réservée. Son navigateur garde tes connexions (Google, portails de candidature) d’une fois sur l’autre. Aucun autre étudiant n’y a accès, et l’équipe 3abd ne voit pas son écran.')}`;
+  if (!m) return intro + skeleton();
+  if (!me?.user.agentEnabled || m.status === 'none') return `${intro}<section class="card card-pad"><div class="alert alert-info"><strong>Pas encore de machine</strong>Ta machine est créée quand l’agent s’ouvre pour ton compte. Prépare ton profil, tes CV et tes lettres en attendant.</div></section>`;
+  if (['creating', 'starting'].includes(m.status)) return `${intro}<section class="card card-pad"><h2 class="section-title"><span class="spinner"></span> Ta machine se prépare</h2><p class="muted">La première installation prend 5 à 10 minutes. Cette page se met à jour toute seule.</p></section>`;
+  if (m.status === 'error') return `${intro}<section class="card card-pad"><div class="alert alert-error"><strong>La préparation de ta machine a échoué</strong>L’équipe 3abd la relance depuis son cockpit. Tes données ne sont pas touchées.</div></section>`;
+  const awake = m.awake || m.shared;
+  return `${intro}<div class="grid-2"><section class="card card-pad"><h2 class="section-title">${awake ? '● Allumée' : '○ En veille'}</h2>
+    <p class="muted">${awake ? 'Ta machine est prête.' : 'Elle s’éteint après 30 minutes sans activité pour ne rien coûter. Elle redémarre en une à deux minutes.'}</p>
+    <div class="button-row"><button class="btn btn-primary" data-action="open-machine">${awake ? 'Ouvrir mon navigateur' : 'Démarrer et ouvrir mon navigateur'}</button></div></section>
+    <aside class="card side-card"><h3>Te connecter à Google</h3><div class="mini-step"><span class="step-number">1</span><span>Ouvre ton navigateur, puis va sur accounts.google.com.</span></div><div class="mini-step"><span class="step-number">2</span><span>Connecte-toi comme d’habitude. Ce que tu tapes va directement au navigateur, jamais à l’IA.</span></div><div class="mini-step"><span class="step-number">3</span><span>Ferme la fenêtre : la connexion reste enregistrée sur ta machine pour les candidatures suivantes.</span></div><p class="footnote">Évite de lancer une candidature pendant que tu utilises ton navigateur : l’agent et toi partageriez le même écran.</p></aside></div>
+    <div class="vnc-modal" id="machine-modal" role="dialog" aria-modal="true" aria-label="Mon navigateur" hidden><div class="vnc-modal-bar"><div><strong>Mon navigateur</strong><span class="muted tiny"> · souris, molette et clavier comme sur ton ordinateur</span></div><button class="btn btn-primary" type="button" data-action="close-machine">Fermer</button></div><div id="machine-frame-slot"></div></div>`;
+}
+async function openMachine(button) {
+  const restore = busy(button, machine?.awake || machine?.shared ? 'Ouverture…' : 'Démarrage de ta machine…');
+  try {
+    machine = await api('/api/machine/wake', { method: 'POST' });
+    const end = Date.now() + 7 * 60_000;
+    while (!(machine.awake || machine.shared) && Date.now() < end) { await new Promise(r => setTimeout(r, 4000)); machine = await api('/api/machine', { silent: true }); }
+    if (!(machine.awake || machine.shared)) throw new Error('Ta machine met trop de temps à démarrer. Réessaie dans quelques minutes.');
+    restore(); render();
+    document.getElementById('machine-frame-slot').innerHTML = `<iframe class="vnc-frame-full" title="Mon navigateur" src="${vncSrc(false)}" allow="clipboard-read; clipboard-write"></iframe>`;
+    document.getElementById('machine-modal').hidden = false;
+  } catch (error) { restore(); fail(error); }
+}
+function scheduleMachinePoll() {
+  clearTimeout(machinePoll);
+  if (view === 'machine' && ['creating', 'starting'].includes(machine?.status)) machinePoll = setTimeout(async () => { try { machine = await api('/api/machine', { silent: true }); if (view === 'machine') { render(); scheduleMachinePoll(); } } catch {} }, 10000);
+}
+
 async function refreshMe() {
   me = await api('/api/auth/me', { silent: true });
   csrf = me.csrf;
@@ -357,6 +393,7 @@ async function go(next, id) {
   if (view !== 'application' || current) render(); else appRoot.innerHTML = skeleton();
   window.scrollTo(0, 0);
   try {
+    if (view === 'machine') { machine = await api('/api/machine'); scheduleMachinePoll(); }
     if (view === 'account' || view === 'new') {
       const [nextMe, nextProfile] = await Promise.all([api('/api/auth/me', { silent: true }), api('/api/account/profile')]);
       me = nextMe; csrf = me.csrf; profileData = nextProfile.profile;
@@ -475,6 +512,8 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const action = button.dataset.action;
   if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; toast('Lien du formulaire de test ajouté.', 'info', 2500); return; }
+  if (action === 'open-machine') return openMachine(button);
+  if (action === 'close-machine') { document.getElementById('machine-frame-slot').innerHTML = ''; document.getElementById('machine-modal').hidden = true; return; }
   if (action === 'hide-modal') { const m = document.getElementById('vnc-modal'); if (m) m.hidden = true; return; }
   if (action === 'open-modal') { const m = document.getElementById('vnc-modal'); if (m) m.hidden = false; return; }
   const ACTIONS = {

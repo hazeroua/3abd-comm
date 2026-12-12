@@ -10,6 +10,8 @@ let funnelDays = 30;
 const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const date = iso => iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
 const pct = (a, b) => b ? `${Math.round(a / b * 100)} %` : '—';
+const MACHINE = { none: '—', creating: 'en création', starting: 'démarrage', ready: 'prête', stopped: 'prête', error: 'erreur' };
+const machineLabel = m => m.shared ? 'machine d’origine' : m.status === 'ready' || m.status === 'stopped' ? (m.awake ? 'allumée' : 'en veille') : (MACHINE[m.status] || m.status);
 const STATUS = { queued: 'En attente', running: 'Agent au travail', action: 'Action requise', review: 'À relire', sending: 'Envoi', confirmed: 'Confirmée', uncertain: 'Envoi incertain', failed: 'Impossible', interrupted: 'Interrompu', paused: 'Arrêté', control: 'Étudiant a la main', cv: 'CV à revoir' };
 
 async function api(path, { method = 'GET', body } = {}) {
@@ -53,7 +55,7 @@ async function render() {
       <section class="card card-pad">${o.todo.length ? o.todo.map(t => `<div class="todo"><span class="tag">${safe(t.kind)}</span><span>${safe(t.label)}${t.user ? ` · <span class="muted">${safe(t.user)}</span>` : ''}</span></div>`).join('') : '<p class="muted">Rien d’urgent. 🎉</p>'}</section>
       <h2 class="section-title" style="margin-top:28px">Indicateurs</h2>${kpiCards(o.kpis)}
       <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Argent</h2><p>Crédits consommés : <strong>${o.money.creditsConsumed}</strong></p><p>Coût des modèles mesuré : <strong>${o.money.modelCostUsd.toFixed(2)} $</strong></p>${o.money.unmeasured ? `<p class="muted tiny">${o.money.unmeasured} appel(s) sans mesure de coût.</p>` : ''}</section>
-      <section class="card card-pad"><h2 class="section-title">Santé</h2><div class="health-grid"><span><i class="${h.database ? 'ok-dot' : 'ko-dot'}"></i>Base ${safe(h.databaseKind)}</span><span><i class="${h.gateway.ok ? 'ok-dot' : 'ko-dot'}"></i>Agent OpenClaw</span><span><i class="${h.emailService !== 'none' ? 'ok-dot' : 'ko-dot'}"></i>E-mails (${safe(h.emailService)})</span><span>File de l’agent : ${h.queue}${h.agentBusy ? ' · au travail' : ''}${h.controlActive ? ' · prise de main' : ''}</span></div></section></div>`;
+      <section class="card card-pad"><h2 class="section-title">Santé</h2><div class="health-grid"><span><i class="${h.database ? 'ok-dot' : 'ko-dot'}"></i>Base ${safe(h.databaseKind)}</span><span><i class="${h.railway ? 'ok-dot' : 'ko-dot'}"></i>Création de machines${h.railway ? '' : ' (RAILWAY_API_TOKEN manquant)'}</span><span><i class="${h.emailService !== 'none' ? 'ok-dot' : 'ko-dot'}"></i>E-mails (${safe(h.emailService)})</span><span>Machines : ${h.machines.awake} allumée(s) / ${h.machines.maxAwake} max · ${h.machines.ready} prête(s)${h.machines.errors ? ` · <strong>${h.machines.errors} en erreur</strong>` : ''}</span><span>Agents au travail : ${h.agentsBusy} · en attente : ${h.queue}</span></div></section></div>`;
     } else if (tab === 'funnel') {
       const f = await api(`/api/admin/funnel?days=${funnelDays}`);
       root.innerHTML = `<div class="page-heading"><p class="eyebrow">PARCOURS</p><h1 class="page-title">Où les étudiants s’arrêtent</h1><p class="lead">Comptes créés sur les ${f.days} derniers jours. Chaque étape est comparée à la précédente.</p></div>
@@ -72,8 +74,8 @@ async function render() {
     } else if (tab === 'users') {
       const users = await api('/api/admin/users');
       root.innerHTML = `<div class="page-heading"><p class="eyebrow">ÉTUDIANTS</p><h1 class="page-title">${users.length} compte(s)</h1><p class="lead">Adresses masquées. Afficher une adresse ou modifier un compte demande un motif, inscrit au journal.</p></div>
-      ${table(['Compte', 'Créé', 'Vu', 'Adresse', 'Profil · CV · lettres', 'Dossiers', 'Crédits', 'Agent', 'Actions'], users.map(u => `<tr><td>${safe(u.email)}${u.demo ? ' <span class="pill pill-demo">démo</span>' : ''}${u.status !== 'active' ? ` <span class="pill pill-failed">${safe(u.status)}</span>` : ''}</td><td>${date(u.createdAt)}</td><td>${date(u.lastSeenAt)}</td><td>${u.verified ? `confirmée${u.verifiedBy === 'admin' ? ' (admin)' : ''}` : '<strong>non confirmée</strong>'}</td><td>${u.profileComplete ? '✓' : '—'} · ${u.cvs} · ${u.letters}</td><td>${u.applications} (${u.sent} envoyés)</td><td>${u.available}</td><td>${u.agentEnabled ? 'ouvert' : '—'}</td>
-        <td><div class="user-actions"><button class="btn btn-outline" data-act="reveal" data-user="${u.id}">Voir l’e-mail</button>${u.verified ? '' : '<button class="btn btn-outline" data-act="verify" data-user="' + u.id + '">Valider l’adresse</button><button class="btn btn-outline" data-act="resend" data-user="' + u.id + '">Renvoyer</button>'}${u.verified ? `<button class="btn btn-outline" data-act="${u.agentEnabled ? 'agent_off' : 'agent_on'}" data-user="${u.id}">${u.agentEnabled ? 'Fermer l’agent' : 'Ouvrir l’agent'}</button><button class="btn btn-outline" data-act="grant" data-user="${u.id}">Offrir</button><button class="btn btn-outline" data-act="refund" data-user="${u.id}">Rembourser</button>` : ''}<button class="btn btn-danger" data-act="${u.status === 'active' ? 'suspend' : 'reactivate'}" data-user="${u.id}">${u.status === 'active' ? 'Suspendre' : 'Réactiver'}</button></div></td></tr>`))}`;
+      ${table(['Compte', 'Créé', 'Vu', 'Adresse', 'Profil · CV · lettres', 'Dossiers', 'Crédits', 'Agent et machine', 'Actions'], users.map(u => `<tr><td>${safe(u.email)}${u.demo ? ' <span class="pill pill-demo">démo</span>' : ''}${u.status !== 'active' ? ` <span class="pill pill-failed">${safe(u.status)}</span>` : ''}</td><td>${date(u.createdAt)}</td><td>${date(u.lastSeenAt)}</td><td>${u.verified ? `confirmée${u.verifiedBy === 'admin' ? ' (admin)' : ''}` : '<strong>non confirmée</strong>'}</td><td>${u.profileComplete ? '✓' : '—'} · ${u.cvs} · ${u.letters}</td><td>${u.applications} (${u.sent} envoyés)</td><td>${u.available}</td><td>${u.agentEnabled ? 'ouvert' : '—'}<br><span class="muted tiny" title="${safe(u.machine.error || '')}">${safe(machineLabel(u.machine))}</span></td>
+        <td><div class="user-actions"><button class="btn btn-outline" data-act="reveal" data-user="${u.id}">Voir l’e-mail</button>${u.verified ? '' : '<button class="btn btn-outline" data-act="verify" data-user="' + u.id + '">Valider l’adresse</button><button class="btn btn-outline" data-act="resend" data-user="' + u.id + '">Renvoyer</button>'}${u.verified ? `<button class="btn btn-outline" data-act="${u.agentEnabled ? 'agent_off' : 'agent_on'}" data-user="${u.id}">${u.agentEnabled ? 'Fermer l’agent' : 'Ouvrir l’agent'}</button><button class="btn btn-outline" data-act="grant" data-user="${u.id}">Offrir</button><button class="btn btn-outline" data-act="refund" data-user="${u.id}">Rembourser</button>` : ''}${u.machine.status === 'error' ? `<button class="btn btn-outline" data-act="cell_retry" data-user="${u.id}">Relancer la machine</button>` : ''}${!u.machine.shared && u.machine.awake ? `<button class="btn btn-outline" data-act="cell_stop" data-user="${u.id}">Éteindre</button>` : ''}${!u.machine.shared && u.machine.status !== 'none' ? `<button class="btn btn-danger" data-act="cell_delete" data-user="${u.id}">Effacer la machine</button>` : ''}<button class="btn btn-danger" data-act="${u.status === 'active' ? 'suspend' : 'reactivate'}" data-user="${u.id}">${u.status === 'active' ? 'Suspendre' : 'Réactiver'}</button></div></td></tr>`))}`;
     } else if (tab === 'audit') {
       const rows = await api('/api/admin/audit');
       root.innerHTML = `<div class="page-heading"><p class="eyebrow">JOURNAL</p><h1 class="page-title">Qui a fait quoi</h1><p class="lead">Chaque consultation et chaque action admin. Le journal ne contient aucun mot de passe ni jeton.</p></div>
@@ -85,7 +87,7 @@ async function render() {
   }
 }
 
-const LABELS = { reveal: 'Afficher l’adresse e-mail', verify: 'Valider l’adresse à la main', resend: 'Renvoyer l’e-mail de confirmation', agent_on: 'Ouvrir l’agent pour ce compte', agent_off: 'Fermer l’agent pour ce compte', grant: 'Offrir des crédits', refund: 'Rembourser des crédits', suspend: 'Suspendre le compte', reactivate: 'Réactiver le compte' };
+const LABELS = { reveal: 'Afficher l’adresse e-mail', verify: 'Valider l’adresse à la main', resend: 'Renvoyer l’e-mail de confirmation', agent_on: 'Ouvrir l’agent (crée sa machine)', cell_retry: 'Relancer la création de la machine', cell_stop: 'Éteindre la machine', cell_delete: 'Effacer la machine et ses disques (connexion Google comprise)', agent_off: 'Fermer l’agent pour ce compte', grant: 'Offrir des crédits', refund: 'Rembourser des crédits', suspend: 'Suspendre le compte', reactivate: 'Réactiver le compte' };
 function askReason(action) {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog');
@@ -113,7 +115,8 @@ document.addEventListener('click', async event => {
     try {
       const result = await api(`/api/admin/users/${act.dataset.user}/action`, { method: 'POST', body: { action: act.dataset.act, ...answer } });
       if (result.email) { act.outerHTML = `<span class="secret">${safe(result.email)}</span>`; return; }
-      render();
+      await render();
+      if (result.warning) alertBox(result.warning);
     } catch (error) { alertBox(error.message); }
   }
 });

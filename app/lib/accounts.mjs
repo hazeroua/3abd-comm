@@ -10,7 +10,7 @@ import { cleanProfile, profileComplete } from './tenants.mjs';
 const MIN = 60_000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
 const plus = ms => new Date(Date.now() + ms).toISOString();
 
-export function createAccounts({ db, mailer, tenants, env, welcomeCredits = 250, welcomeCap = 500, log = console.log }) {
+export function createAccounts({ db, mailer, tenants, cells = null, env, welcomeCredits = 250, welcomeCap = 500, log = console.log }) {
   // Vérification des fuites connues : désactivable uniquement hors production (tests sans réseau).
   const breachFetch = env.PASSWORD_BREACH_CHECK === 'off' && env.NODE_ENV !== 'production' ? async () => ({ ok: false }) : fetch;
   const checkPw = (password, options = {}) => checkPassword(password, { fetchImpl: breachFetch, ...options });
@@ -260,6 +260,7 @@ export function createAccounts({ db, mailer, tenants, env, welcomeCredits = 250,
       if (!(await verifyPassword(user.passwordHash, String(body.password || '')))) return send(response, 401, { error: 'Mot de passe incorrect.' });
       if (user.isDemo) return send(response, 409, { error: 'Le compte de démonstration ne peut pas être supprimé ici.' });
       tenants.remove(user.id);
+      await cells?.destroy(user.id); // la machine et ses disques (session Google comprise) sont effacés
       await db.deleteSubjectSessions(user.id, 'user');
       // On garde une ligne anonyme pour les statistiques ; l'adresse et le mot de passe disparaissent.
       await db.updateUser(user.id, { email: `supprime-${user.id}@3abd.invalid`, passwordHash: '!', status: 'deleted', deletedAt: new Date().toISOString(), agentEnabled: false });

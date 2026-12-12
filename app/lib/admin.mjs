@@ -9,7 +9,7 @@ const DAY = 86_400_000;
 const STUCK = new Set(['action', 'cv', 'review', 'uncertain', 'failed', 'interrupted', 'paused', 'control']);
 const SENT = new Set(['confirmed']);
 
-export function createAdmin({ db, accounts, tenants, gateway, mailer, env, welcomeCredits, welcomeCap, log = console.log }) {
+export function createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCredits, welcomeCap, log = console.log }) {
   const keyMaterial = env.SECRETS_KEY || env.SESSION_SECRET;
   if (!keyMaterial && env.NODE_ENV === 'production') throw new Error('SESSION_SECRET (ou SECRETS_KEY) est requis pour chiffrer la double authentification.');
   const sealer = createSealer(keyMaterial || 'dev-local-uniquement');
@@ -31,10 +31,11 @@ export function createAdmin({ db, accounts, tenants, gateway, mailer, env, welco
 
   async function collect() {
     const users = (await db.listUsers()).filter(u => !u.deletedAt);
-    const rows = users.map(user => ({ user, data: user.emailVerifiedAt ? tenants.summary(user.id) : { applications: [], credits: null, cvs: 0, letters: 0, profileComplete: false } }));
+    const rows = await Promise.all(users.map(async user => ({ user, machine: user.agentEnabled || user.isDemo ? await cells.state(user) : await cells.state(user).catch(() => ({ status: 'none' })), data: user.emailVerifiedAt ? tenants.summary(user.id) : { applications: [], credits: null, cvs: 0, letters: 0, profileComplete: false } })));
     return { users, rows };
   }
-  const userView = ({ user, data }) => ({
+  const userView = ({ user, data, machine }) => ({
+    machine: { status: machine.status, awake: Boolean(machine.awake), error: machine.error || null, shared: Boolean(machine.shared) },
     id: user.id, email: maskEmail(user.email), status: user.status, verified: Boolean(user.emailVerifiedAt), verifiedBy: user.verifiedBy,
     agentEnabled: user.agentEnabled, demo: user.isDemo, welcome: user.welcomeGranted, createdAt: user.createdAt, lastSeenAt: user.lastSeenAt,
     profileComplete: data.profileComplete, cvs: data.cvs, letters: data.letters, applications: data.applications.length,
@@ -141,10 +142,31 @@ export function createAdmin({ db, accounts, tenants, gateway, mailer, env, welco
         await audit(admin, `credits_${action}`, { targetUserId: userId, reason, details: { units, entryId: entry.id } });
         return [200, { ok: true }];
       }
-      case 'agent_on': case 'agent_off':
+      case 'agent_on': case 'agent_off': {
         if (action === 'agent_on' && !user.emailVerifiedAt) return [409, { error: 'Le compte doit d’abord avoir une adresse confirmée.' }];
         await db.updateUser(userId, { agentEnabled: action === 'agent_on' });
         await audit(admin, action, { targetUserId: userId, reason });
+        if (user.isDemo) return [200, { ok: true }];
+        // Ouvrir l'agent crée la machine de l'étudiant (quelques minutes) ; le fermer l'arrête sans l'effacer.
+        try {
+          if (action === 'agent_on') await cells.provision(user);
+          else await cells.stop(userId);
+        } catch (error) { return [200, { ok: true, warning: error.message }]; }
+        return [200, { ok: true }];
+      }
+      case 'cell_retry':
+        try { await cells.provision(user); } catch (error) { return [409, { error: error.message }]; }
+        await audit(admin, 'cell_retry', { targetUserId: userId, reason });
+        return [200, { ok: true }];
+      case 'cell_stop':
+        await cells.stop(userId);
+        await audit(admin, 'cell_stop', { targetUserId: userId, reason });
+        return [200, { ok: true }];
+      case 'cell_delete':
+        if (user.isDemo) return [409, { error: 'La machine de démonstration est la machine d’origine : elle ne se supprime pas ici.' }];
+        await db.updateUser(userId, { agentEnabled: false });
+        await cells.destroy(userId);
+        await audit(admin, 'cell_delete', { targetUserId: userId, reason });
         return [200, { ok: true }];
       case 'suspend': case 'reactivate':
         await db.updateUser(userId, { status: action === 'suspend' ? 'suspended' : 'active' });
@@ -227,8 +249,11 @@ export function createAdmin({ db, accounts, tenants, gateway, mailer, env, welco
     }
     if (path === '/api/admin/health') {
       let database = false; try { database = await db.ping(); } catch { database = false; }
-      const lane = tenants.lane;
-      return send(response, 200, { database, databaseKind: db.kind, gateway: await gateway.health(), emailService: mailer.transport, agentBusy: lane.busy, queue: lane.queue.length, controlActive: lane.controlActive() });
+      const lanes = tenants.lanes();
+      const machines = await cells.list();
+      return send(response, 200, { database, databaseKind: db.kind, emailService: mailer.transport, railway: Boolean(env.RAILWAY_API_TOKEN || env.RAILWAY_PROJECT_TOKEN),
+        machines: { total: machines.length, ready: machines.filter(m => ['ready', 'stopped'].includes(m.status)).length, awake: machines.filter(m => cells.isAwake(m.userId)).length, errors: machines.filter(m => m.status === 'error').length, maxAwake: cells.settings.maxAwake },
+        agentsBusy: lanes.filter(l => l.busy).length, queue: lanes.reduce((n, l) => n + l.queue.length, 0) });
     }
     const match = path.match(/^\/api\/admin\/users\/([0-9a-f-]{36})\/action$/);
     if (match && method === 'POST') {
