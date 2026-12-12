@@ -20,6 +20,11 @@ Ouvrir ensuite **http://127.0.0.1:4173** dans le navigateur. Le port peut être 
 4. Simuler la confirmation d'adresse et attendre **À relire**.
 5. Lire le CV et la lettre d'exemple, les modifier, enregistrer une nouvelle version, puis **Valider ce dossier**.
 6. Consulter le résultat fictif et retrouver le dossier dans **Mes candidatures**. Un deuxième parcours peut choisir le résultat **Envoi incertain**.
+7. Relancer la même offre : 3abd rouvre le dossier existant et l'indique, au lieu de créer un doublon.
+
+## Vérification effectuée
+
+Parcours testé de bout en bout dans Chromium, sur grand écran (1366 px) et en vue téléphone (390 px) : création de compte puis confirmation d'adresse, connexion directe, rechargement de la page en cours de dossier, correction du CV (passage en version 2), validation, résultat confirmé et envoi incertain, refus du doublon. Aucune erreur dans la console.
 
 Les dossiers et textes de démonstration sont conservés dans le stockage local du navigateur pour survivre à un rechargement. Ils ne sont jamais envoyés au serveur. Pour repartir de zéro, effacer les données du site `127.0.0.1:4173` dans le navigateur.
 

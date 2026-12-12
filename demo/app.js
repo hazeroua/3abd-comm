@@ -13,6 +13,7 @@ let documentTab = 'cv';
 let editing = false;
 let accountMode = 'create';
 let formError = '';
+let flash = '';
 const scheduled = new Map();
 
 function readState() {
@@ -52,6 +53,8 @@ function render() {
   else if (item.phase === 'sending') appRoot.innerHTML = renderSending(item);
   else if (item.phase === 'confirmed' || item.phase === 'uncertain') appRoot.innerHTML = renderResult(item);
   else appRoot.innerHTML = renderActivity(item);
+  if (flash && view === 'application' && item) { appRoot.insertAdjacentHTML('afterbegin', `<div class="alert alert-info" role="status"><strong>Dossier déjà existant</strong>${safe(flash)}</div>`); }
+  flash = '';
   document.querySelectorAll('[data-nav]').forEach(button => {
     const active = button.dataset.nav === view;
     button.classList.toggle('active', active);
@@ -181,7 +184,7 @@ document.addEventListener('click', event => {
   if (action === 'applications') { view = 'applications'; editing = false; render(); window.scrollTo(0, 0); }
   if (action === 'prepare') {
     const existing = state.applications.find(entry => canonical(entry.url) === canonical(draft.url));
-    if (existing) { openApplication(existing.id); return; }
+    if (existing) { flash = 'Cette offre a déjà un dossier : 3abd le rouvre au lieu d’en créer un second. Une offre ne donne jamais deux candidatures.'; openApplication(existing.id); return; }
     const item = { id: crypto.randomUUID(), ...draft, events: [], status: 'running', phase: 'reading', accountDone: false, version: 0 };
     addEvent(item, 'Préparation démarrée', 'Le dossier est créé. Aucun envoi réel.');
     state.applications.push(item); openApplication(item.id);
