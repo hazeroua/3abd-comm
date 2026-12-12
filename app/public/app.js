@@ -11,7 +11,7 @@ const STATUS = {
   queued: ['En attente', 'pill-progress'], running: ['L’agent travaille', 'pill-progress'], action: ['Action requise', 'pill-action'],
   review: ['À relire', 'pill-review'], sending: ['Envoi en cours', 'pill-progress'], confirmed: ['Confirmé', 'pill-confirm'],
   uncertain: ['Envoi incertain', 'pill-uncertain'], failed: ['Impossible', 'pill-failed'], interrupted: ['Interrompu', 'pill-failed'],
-  paused: ['Arrêté', 'pill-action'],
+  paused: ['Arrêté', 'pill-action'], control: ['Tu as la main', 'pill-review'],
 };
 const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pill = item => `<span class="pill ${STATUS[item.status]?.[1] || 'pill-progress'}">${STATUS[item.status]?.[0] || item.status}</span>`;
@@ -102,19 +102,34 @@ function proofs(item) {
   return `<details class="answer-details"><summary>Captures conservées (${item.captures.length})</summary>${item.captures.map(c => `<h3>${safe(c.label)} · ${hhmm(c.at)}</h3><img class="proof" alt="${safe(c.label)}" src="/api/captures/${safe(c.name)}">`).join('')}</details>`;
 }
 
+
+function renderControl(item, head) {
+  return `${head}<div class="alert alert-info"><strong>🖐 Tu as la main. L’agent est en pause.</strong>Clique directement sur l’image pour cliquer dans la page. Ce que tu tapes ici va directement dans le navigateur, sans passer par l’IA.</div>
+  <div class="grid-live"><section class="card card-pad"><div class="layout-header" style="margin-bottom:12px"><h2 class="section-title" style="margin:0">Navigateur de l’agent</h2><span class="pill pill-review">Contrôle manuel</span></div>
+  <div class="browser control-surface"><div class="browser-top"><span class="browser-dots">● ● ●</span>${safe(host(item.url))}</div><div class="shot-wrap"><img class="live-shot clickable" id="live-shot" alt="Navigateur de l’agent : clique pour cliquer dans la page" hidden><span class="click-dot" id="click-dot" hidden></span></div><div class="shot-empty" id="live-empty">Chargement de la page…</div></div>
+  <div class="key-row">${[['PageUp', '⇞ Monter'], ['PageDown', '⇟ Descendre'], ['Tab', 'Tab ⇥'], ['Shift+Tab', '⇤ Tab'], ['Enter', 'Entrée ↵'], ['Backspace', '⌫ Effacer'], ['Escape', 'Échap'], ['Space', 'Espace']].map(([k, l]) => `<button class="btn btn-outline btn-key" data-key="${k}">${l}</button>`).join('')}</div>
+  <p class="footnote" id="control-status">Prêt.</p></section>
+  <section class="card card-pad"><form id="type-form"><div class="field"><label for="type-text">Écrire dans le champ sélectionné</label><input id="type-text" name="text" type="password" autocomplete="off" placeholder="Clique d’abord sur un champ dans l’image"><span class="field-help">Remplace le contenu du champ sélectionné. Masqué par défaut : utilisable pour un mot de passe, qui n’est ni enregistré ni transmis à l’IA.</span></div><div class="button-row"><button class="btn btn-secondary" type="submit">Écrire →</button><label class="tiny muted"><input type="checkbox" id="show-text"> Afficher</label></div></form>
+  <hr class="divider"><form id="release-form"><div class="field"><label for="release-note">Message pour l’agent (facultatif)</label><textarea id="release-note" name="note" placeholder="Ex. : je suis connecté, continue le formulaire."></textarea><span class="field-help">Ne mets pas de mot de passe ici : ce message est lu par l’agent.</span></div><button class="btn btn-primary" type="submit">▶ Rendre la main à l’agent</button></form>
+  <h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
+}
 function renderApplication(item) {
   const head = `${back()}${flash ? `<div class="alert alert-info" role="status">${safe(flash)}</div>` : ''}<div class="layout-header"><div>${heading(host(item.url), title(item), item.offre ? `${item.offre.entreprise}${item.offre.lieu ? ' · ' + item.offre.lieu : ''}` : item.url)}</div>${pill(item)}</div>`;
   if (['queued', 'running', 'sending'].includes(item.status)) {
-    const stopButton = item.status !== 'sending' ? '<div class="button-row" style="margin-bottom:14px"><button class="btn btn-danger" data-action="stop">■ Arrêter l’agent</button></div>' : '<p class="footnote" style="margin-top:0">L’envoi ne peut plus être arrêté sans risque.</p>';
+    const stopButton = item.status !== 'sending' ? '<div class="button-row" style="margin-bottom:14px"><button class="btn btn-danger" data-action="stop">■ Arrêter l’agent</button><button class="btn btn-outline" data-action="take">🖐 Prendre la main</button></div>' : '<p class="footnote" style="margin-top:0">L’envoi ne peut plus être arrêté sans risque.</p>';
     return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><h2 class="section-title"><span class="spinner"></span> ${item.status === 'sending' ? 'Envoi en cours' : item.status === 'queued' ? 'En attente de l’agent' : 'L’agent travaille'}</h2>${stopButton}${timeline(item)}</section></div>`;
   }
   if (item.status === 'paused') {
-    return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>Agent arrêté</strong>Rien n’a été envoyé. Il est resté sur la page affichée.</div><div class="button-row"><button class="btn btn-primary" data-action="resume">▶ Reprendre où il en était</button><button class="btn btn-outline" data-action="relaunch">Recommencer depuis le début</button></div><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
+    return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>Agent arrêté</strong>Rien n’a été envoyé. Il est resté sur la page affichée.</div><div class="button-row"><button class="btn btn-primary" data-action="resume">▶ Reprendre où il en était</button><button class="btn btn-outline" data-action="take">🖐 Prendre la main</button><button class="btn btn-outline" data-action="relaunch">Recommencer depuis le début</button></div><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
   }
   if (item.status === 'action') {
     const a = item.action || {};
-    return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>L’agent a besoin de toi${a.type ? ` · ${safe(a.type)}` : ''}</strong>${safe(a.message)}</div>${a.question ? `<p class="lead" style="margin-bottom:16px">${safe(a.question)}</p>` : ''}<form id="answer-form"><div class="field"><label for="answer">Ta réponse à l’agent</label><textarea id="answer" name="text" required placeholder="Ex. : utilise la disponibilité « septembre 2027 »."></textarea><span class="field-help">Ne mets jamais de mot de passe ici : la gestion sécurisée des comptes arrive avec le ticket #18.</span></div><button class="btn btn-primary" type="submit">Envoyer la réponse et reprendre →</button></form><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
+    if (a.type === 'prise_de_main') {
+      return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>L’agent te demande de prendre la main</strong>${safe(a.message)}</div><p class="lead" style="margin-bottom:16px">Tu pilotes son navigateur depuis ici. Ce que tu tapes va directement dans la page, sans passer par l’IA : c’est le bon moment pour un mot de passe ou un CAPTCHA.</p><div class="button-row"><button class="btn btn-primary" data-action="take">🖐 Prendre la main</button></div><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
+    }
+    return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>L’agent a besoin de toi${a.type ? ` · ${safe(a.type)}` : ''}</strong>${safe(a.message)}</div>${a.question ? `<p class="lead" style="margin-bottom:16px">${safe(a.question)}</p>` : ''}<form id="answer-form"><div class="field"><label for="answer">Ta réponse à l’agent</label><textarea id="answer" name="text" required placeholder="Ex. : utilise la disponibilité « septembre 2027 »."></textarea><span class="field-help">Ne mets jamais de mot de passe ici : la gestion sécurisée des comptes arrive avec le ticket #18.</span></div><div class="button-row"><button class="btn btn-primary" type="submit">Envoyer la réponse et reprendre →</button><button class="btn btn-outline" type="button" data-action="take">🖐 Prendre la main</button></div></form><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
   }
+  if (item.status === 'control') return renderControl(item, head);
   if (item.status === 'review') {
     const r = item.report || {};
     return `${head}<div class="alert alert-info"><strong>Rien n’a été envoyé.</strong>${safe(r.resume || 'Le formulaire est rempli. Vérifie chaque valeur avant de valider.')}</div>
@@ -122,7 +137,7 @@ function renderApplication(item) {
     ${r.questions_sans_reponse?.length ? `<div class="alert"><strong>Laissé vide</strong>${r.questions_sans_reponse.map(safe).join('<br>')}</div>` : ''}
     <div class="fact-row"><span>Bouton d’envoi repéré</span><span>${safe(r.bouton_envoi)}</span></div><div class="fact-row"><span>Portail</span><span>${safe(host(item.url))}</span></div></section>
     <section class="card card-pad"><h2 class="section-title">Formulaire rempli par l’agent</h2>${item.captures?.length ? `<img class="proof" alt="Formulaire rempli" src="/api/captures/${safe(item.captures[item.captures.length - 1].name)}">` : '<p class="muted tiny">Pas de capture.</p>'}</section></div>
-    <section class="card card-pad review-actions"><div class="button-row"><button class="btn btn-primary" data-action="approve">Valider et envoyer une seule fois →</button></div><p class="footnote">L’agent cliquera une seule fois sur « ${safe(r.bouton_envoi)} ». Sans confirmation claire du portail, le dossier passera en « envoi incertain », sans nouvelle tentative.</p></section>
+    <section class="card card-pad review-actions"><div class="button-row"><button class="btn btn-primary" data-action="approve">Valider et envoyer une seule fois →</button><button class="btn btn-outline" data-action="take">🖐 Corriger moi-même dans le navigateur</button></div><p class="footnote">L’agent cliquera une seule fois sur « ${safe(r.bouton_envoi)} ». Sans confirmation claire du portail, le dossier passera en « envoi incertain », sans nouvelle tentative.</p></section>
     <details class="answer-details"><summary>Journal de l’agent</summary>${timeline(item)}</details>`;
   }
   const res = item.result || {};
@@ -142,7 +157,27 @@ async function go(next, id) {
   render(); window.scrollTo(0, 0);
 }
 
+async function control(body, label) {
+  const status = document.getElementById('control-status');
+  if (status) status.textContent = `${label}…`;
+  try {
+    await api(`/api/applications/${currentId}/control`, { method: 'POST', body });
+    if (status) status.textContent = `${label} : fait.`;
+    loadLiveShot();
+  } catch (error) { if (status) status.textContent = error.message; }
+}
+
 document.addEventListener('click', async event => {
+  const shot = event.target.closest('#live-shot.clickable');
+  if (shot) {
+    const box = shot.getBoundingClientRect();
+    const fx = (event.clientX - box.left) / box.width; const fy = (event.clientY - box.top) / box.height;
+    const dot = document.getElementById('click-dot');
+    if (dot) { dot.style.left = `${fx * 100}%`; dot.style.top = `${fy * 100}%`; dot.hidden = false; setTimeout(() => { dot.hidden = true; }, 900); }
+    return control({ op: 'click', fx, fy }, 'Clic');
+  }
+  const key = event.target.closest('[data-key]');
+  if (key) return control({ op: 'key', key: key.dataset.key }, key.textContent.trim());
   const nav = event.target.closest('[data-nav]');
   if (nav) { flash = ''; return go(nav.dataset.nav); }
   const open = event.target.closest('[data-open]');
@@ -151,6 +186,11 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const action = button.dataset.action;
   if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; return; }
+  if (action === 'take') {
+    button.disabled = true;
+    try { current = await api(`/api/applications/${currentId}/control`, { method: 'POST', body: { op: 'take' } }); flash = ''; } catch (error) { flash = error.message; }
+    return go('application');
+  }
   if (['approve', 'relaunch', 'stop', 'resume'].includes(action)) {
     button.disabled = true;
     try {
@@ -159,6 +199,10 @@ document.addEventListener('click', async event => {
     } catch (error) { flash = error.message; }
     await go('application');
   }
+});
+
+document.addEventListener('change', event => {
+  if (event.target.id === 'show-text') { const input = document.getElementById('type-text'); if (input) input.type = event.target.checked ? 'text' : 'password'; }
 });
 
 document.addEventListener('submit', async event => {
@@ -176,6 +220,16 @@ document.addEventListener('submit', async event => {
       const created = await api('/api/applications', { method: 'POST', body: { url: data.url } });
       flash = created.existed ? 'Cette offre a déjà un dossier : 3abd le rouvre au lieu d’en créer un second.' : '';
       return go('application', created.id);
+    }
+    if (event.target.id === 'type-form') {
+      const input = document.getElementById('type-text');
+      await control({ op: 'text', text: input.value }, 'Saisie');
+      input.value = '';
+      return;
+    }
+    if (event.target.id === 'release-form') {
+      await api(`/api/applications/${currentId}/control`, { method: 'POST', body: { op: 'release', note: data.note } });
+      return go('application');
     }
     if (event.target.id === 'answer-form') {
       await api(`/api/applications/${currentId}/answer`, { method: 'POST', body: { text: data.text } });

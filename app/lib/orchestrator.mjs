@@ -1,7 +1,7 @@
 // Orchestration des dossiers : un seul agent navigateur, donc une seule exécution à la fois.
 // Règles clés : l'envoi n'a lieu qu'après validation, une seule fois ; sans preuve, « envoi incertain ».
 import { randomUUID, createHash } from 'node:crypto';
-import { INSTRUCTIONS, TOOLS, fillPrompt, SUBMIT_ORDER } from './agent-contract.mjs';
+import { INSTRUCTIONS, TOOLS, fillPrompt, SUBMIT_ORDER, releasePrompt } from './agent-contract.mjs';
 import { canonicalUrl } from './store.mjs';
 
 const ACTIVE = new Set(['running', 'sending']);
@@ -24,6 +24,10 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
 
   // Au démarrage : une exécution coupée n'est jamais relancée automatiquement.
   for (const item of store.all()) {
+    if (item.status === 'control') {
+      item.status = 'paused';
+      item.events.push({ at: now(), kind: 'info', text: 'Le serveur a redémarré pendant ta prise de main : le dossier est en pause.' });
+    }
     if (item.status === 'running' || item.status === 'queued') {
       item.status = 'interrupted';
       item.events.push({ at: now(), kind: 'error', text: "Le serveur a redémarré pendant le travail de l'agent. Rien n'a été envoyé : tu peux relancer." });
@@ -53,16 +57,19 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
   let running = null; // { id, controller, stoppedByUser }
 
   function enqueue(id, job) { queue.push({ id, job }); pump(); }
+  const inControl = () => store.all().find(item => item.status === 'control') || null;
   async function pump() {
-    if (busy || !queue.length) return;
+    if (busy || !queue.length || inControl()) return; // un seul navigateur : on attend que l'étudiant rende la main
     busy = true;
     const { id, job } = queue.shift();
-    running = { id, controller: new AbortController(), stoppedByUser: false };
+    running = { id, controller: new AbortController(), stoppedByUser: false, takeover: false };
     const timer = setInterval(() => refreshCapture(id), captureEveryMs);
     try { await job(running.controller.signal); } catch (error) {
       const item = store.get(id);
       log(`[3abd] dossier ${id} : ${error.message}`);
-      if (running.stoppedByUser && item && item.status !== 'sending') {
+      if (running.takeover && item && item.status !== 'sending') {
+        await enterControl(item);
+      } else if (running.stoppedByUser && item && item.status !== 'sending') {
         setStatus(item, 'paused');
         event(item, 'info', "Agent arrêté à ta demande. Rien n'a été envoyé. Tu peux reprendre ou recommencer.");
       } else if (item && item.status === 'sending') {
@@ -221,6 +228,90 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     return { item };
   }
 
+
+  // ——— Prise de main : l'étudiant pilote lui-même le navigateur de l'agent ———
+  // Les gestes vont directement au navigateur via /tools/invoke : aucun modèle ne les voit.
+  const VIEWPORT = { width: 1280, height: 800 };
+  const CONTROLLABLE = new Set(['running', 'queued', 'paused', 'action', 'review', 'interrupted', 'failed']);
+
+  async function enterControl(item) {
+    item.controlFrom = item.status === 'action' ? 'action' : item.status;
+    setStatus(item, 'control');
+    event(item, 'info', 'Tu as la main sur le navigateur. L’agent est en pause.');
+    try { await gateway.resize(VIEWPORT.width, VIEWPORT.height); } catch (error) { log(`[3abd] redimensionnement : ${error.message}`); }
+    await refreshCapture(item.id);
+  }
+
+  function takeControl(id) {
+    const item = store.get(id);
+    if (!item) return { error: 'Dossier introuvable.' };
+    if (item.status === 'control') return { item };
+    if (!CONTROLLABLE.has(item.status)) return { error: 'Impossible de prendre la main sur ce dossier maintenant.' };
+    if (item.submitAttempted) return { error: 'Un envoi a déjà été tenté pour ce dossier.' };
+    const other = inControl();
+    if (other) return { error: 'Tu as déjà la main sur un autre dossier. Rends-la d’abord.' };
+    if (running?.id === id && item.status === 'running') {
+      running.takeover = true;
+      running.controller.abort();
+      event(item, 'info', 'Prise de main demandée : l’agent s’arrête…');
+      return { item };
+    }
+    if (running && running.id !== id) return { error: 'L’agent travaille sur un autre dossier. Attends qu’il termine ou arrête-le.' };
+    const waiting = queue.findIndex(entry => entry.id === id);
+    if (waiting >= 0) queue.splice(waiting, 1);
+    if (item.status === 'review') {
+      // Le formulaire peut changer : la relecture devra être refaite après.
+      item.reportHash = null;
+      event(item, 'info', 'Le dossier à relire est suspendu : l’agent vérifiera le formulaire quand tu lui rendras la main.');
+    }
+    enterControl(item);
+    return { item };
+  }
+
+  async function controlAction(id, body) {
+    const item = store.get(id);
+    if (!item || item.status !== 'control') return { error: 'Tu n’as pas la main sur ce dossier.' };
+    try {
+      if (body.op === 'click') {
+        const fx = Number(body.fx); const fy = Number(body.fy);
+        if (!(fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1)) return { error: 'Position de clic invalide.' };
+        await gateway.clickAt(fx * VIEWPORT.width, fy * VIEWPORT.height);
+      } else if (body.op === 'key') {
+        const allowed = new Set(['Enter', 'Tab', 'Shift+Tab', 'Backspace', 'Escape', 'PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space']);
+        if (!allowed.has(body.key)) return { error: 'Touche non prise en charge.' };
+        await gateway.press(body.key);
+      } else if (body.op === 'text') {
+        const text = String(body.text ?? '');
+        if (!text || text.length > 500) return { error: 'Texte vide ou trop long.' };
+        await gateway.typeText(text);
+        // Ne jamais journaliser le texte : ce peut être un mot de passe.
+      } else return { error: 'Action inconnue.' };
+    } catch (error) {
+      return { error: `Le navigateur n’a pas accepté l’action (${error.message}).` };
+    }
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await refreshCapture(id);
+    return { item };
+  }
+
+  function releaseControl(id, note) {
+    const item = store.get(id);
+    if (!item || item.status !== 'control') return { error: 'Tu n’as pas la main sur ce dossier.' };
+    const message = String(note || '').trim().slice(0, 500);
+    const callId = item.pendingCall?.callId;
+    const answerPending = item.controlFrom === 'action' && item.pendingCall?.name === 'action_requise' && callId;
+    item.action = null;
+    setStatus(item, 'queued');
+    event(item, 'info', `Tu as rendu la main à l’agent.${message ? ` Ton message : « ${message} »` : ''}`);
+    const input = answerPending ? [{ type: 'function_call_output', call_id: callId, output: releasePrompt(message) }] : releasePrompt(message);
+    enqueue(id, async signal => { setStatus(item, 'running'); await handleCalls(item, await turn(item, input, signal, Boolean(answerPending))); });
+    pump();
+    return { item };
+  }
+
+  // Pendant une prise de main, l'image du navigateur se rafraîchit aussi.
+  setInterval(() => { const item = inControl(); if (item && !busy) refreshCapture(item.id); }, captureEveryMs);
+
   function relaunch(id) {
     const item = store.get(id);
     if (!item || !['interrupted', 'failed', 'paused'].includes(item.status)) return { error: 'Ce dossier ne peut pas être relancé.' };
@@ -254,7 +345,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
   }
 
   return {
-    create, answer, approve, relaunch, stop, resume,
+    create, answer, approve, relaunch, stop, resume, takeControl, controlAction, releaseControl,
     capture: id => live.get(id)?.capture || null,
     // Capture à la demande (page ouverte, agent à l'arrêt), au plus une toutes les 2 secondes.
     async captureNow(id) {

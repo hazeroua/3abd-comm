@@ -133,3 +133,41 @@ test('coupe-circuit : une capture analysée par un modèle désactive les captur
   assert.equal(calls, 1, 'aucun nouvel appel après la première analyse détectée');
   assert.match(g.screenshotError(), /analyser par un modèle/);
 });
+
+test('prise de main demandée par l’agent : gestes directs, mot de passe jamais transmis à l’agent', async () => {
+  const created = await api('/api/applications', { url: 'https://portail.test/main/6' });
+  const action = await waitFor(created.json.id, ['action']);
+  assert.equal(action.action.type, 'prise_de_main');
+  const take = await api(`/api/applications/${action.id}/control`, { op: 'take' });
+  assert.equal(take.status, 200);
+  await waitFor(action.id, ['control']);
+  const before = gateway.stats.actions.length;
+  assert.equal((await api(`/api/applications/${action.id}/control`, { op: 'click', fx: 0.5, fy: 0.25 })).status, 200);
+  assert.equal((await api(`/api/applications/${action.id}/control`, { op: 'text', text: 'MotDePasse-Secret-42' })).status, 200);
+  assert.equal((await api(`/api/applications/${action.id}/control`, { op: 'key', key: 'Enter' })).status, 200);
+  assert.equal((await api(`/api/applications/${action.id}/control`, { op: 'key', key: 'F12' })).status, 409, 'touches hors liste refusées');
+  assert.equal((await api(`/api/applications/${action.id}/control`, { op: 'click', fx: 2, fy: 0 })).status, 409);
+  const sent = gateway.stats.actions.slice(before);
+  assert.deepEqual(sent.find(a => a.request?.kind === 'clickCoords').request, { kind: 'clickCoords', x: 640, y: 200 }, 'clic converti en coordonnées 1280×800');
+  assert.equal(sent.find(a => a.request?.kind === 'type').request.ref, 'e9', 'texte tapé dans le champ actif');
+  const release = await api(`/api/applications/${action.id}/control`, { op: 'release', note: 'Je suis connecté' });
+  assert.equal(release.status, 200);
+  const review = await waitFor(action.id, ['review']);
+  assert.ok(!gateway.stats.inputs.some(i => i.includes('MotDePasse-Secret-42')), 'le mot de passe ne part jamais vers l’agent');
+  assert.ok(!JSON.stringify(review.events).includes('MotDePasse-Secret-42'), 'ni dans le journal');
+  assert.ok(gateway.stats.inputs.some(i => i.includes('Je suis connecté')), 'le message de l’étudiant est transmis');
+});
+
+test('prise de main pendant que l’agent travaille, puis restitution', async () => {
+  const created = await api('/api/applications', { url: 'https://portail.test/lent/7' });
+  await waitFor(created.json.id, ['running']);
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal((await api(`/api/applications/${created.json.id}/control`, { op: 'take' })).status, 200);
+  await waitFor(created.json.id, ['control']);
+  const other = await api('/api/applications', { url: 'https://portail.test/offre/8' });
+  await new Promise(r => setTimeout(r, 600));
+  assert.equal((await api(`/api/applications/${other.json.id}`)).json.status, 'queued', 'les autres dossiers attendent pendant la prise de main');
+  await api(`/api/applications/${created.json.id}/control`, { op: 'release' });
+  await waitFor(created.json.id, ['review']);
+  await waitFor(other.json.id, ['review']);
+});
