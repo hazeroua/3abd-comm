@@ -195,4 +195,8 @@ server.listen(port, '::');
 setTimeout(async () => {
   const health = await gateway.health();
   console.log(`3abd dashboard : agent OpenClaw ${health.ok ? 'connecté' : `indisponible — ${health.reason}`}`);
+  if (health.ok) {
+    const shot = await gateway.screenshot();
+    console.log(`3abd dashboard : navigateur de l'agent (${env.OPENCLAW_BROWSER_PROFILE || 'openclaw'}) ${shot ? `joignable, capture ${Math.round(shot.data.length * 0.75 / 1024)} Ko` : `injoignable — ${gateway.screenshotError()}`}`);
+  }
 }, 3000);
