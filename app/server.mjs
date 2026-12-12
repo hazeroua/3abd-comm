@@ -20,7 +20,7 @@ const profilePath = env.PROFILE_PATH || join(here, 'config', 'profil-fictif.json
 const store = createStore(dataDir);
 const gateway = createGateway({ url: env.OPENCLAW_GATEWAY_URL, token: env.OPENCLAW_GATEWAY_TOKEN });
 const profile = JSON.parse(readFileSync(profilePath, 'utf8'));
-const orchestrator = createOrchestrator({ store, gateway, profile, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 4000) });
+const orchestrator = createOrchestrator({ store, gateway, profile, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500) });
 
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const security = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'cache-control': 'no-store' };
@@ -94,7 +94,7 @@ const server = http.createServer(async (request, response) => {
       const { item, existed } = orchestrator.create(String(offerUrl));
       return send(response, existed ? 200 : 201, { ...publicView(item, true), existed });
     }
-    const match = path.match(/^\/api\/applications\/([\w-]+)(?:\/(answer|approve|relaunch|capture))?$/);
+    const match = path.match(/^\/api\/applications\/([\w-]+)(?:\/(answer|approve|relaunch|capture|stop|resume))?$/);
     if (match) {
       const [, id, verb] = match;
       const item = store.get(id);
@@ -109,6 +109,8 @@ const server = http.createServer(async (request, response) => {
       const body = await readJson(request);
       const outcome = verb === 'answer' ? orchestrator.answer(id, body.text)
         : verb === 'approve' ? orchestrator.approve(id, body.reportHash)
+        : verb === 'stop' ? orchestrator.stop(id)
+        : verb === 'resume' ? orchestrator.resume(id)
         : orchestrator.relaunch(id);
       if (outcome.error) return send(response, 409, { error: outcome.error });
       return send(response, 200, publicView(outcome.item, true));

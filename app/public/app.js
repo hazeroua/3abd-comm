@@ -6,12 +6,12 @@ let list = [];
 let formError = '';
 let flash = '';
 let loginNeeded = false;
-let captureStamp = Date.now();
 
 const STATUS = {
   queued: ['En attente', 'pill-progress'], running: ['L’agent travaille', 'pill-progress'], action: ['Action requise', 'pill-action'],
   review: ['À relire', 'pill-review'], sending: ['Envoi en cours', 'pill-progress'], confirmed: ['Confirmé', 'pill-confirm'],
   uncertain: ['Envoi incertain', 'pill-uncertain'], failed: ['Impossible', 'pill-failed'], interrupted: ['Interrompu', 'pill-failed'],
+  paused: ['Arrêté', 'pill-action'],
 };
 const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pill = item => `<span class="pill ${STATUS[item.status]?.[1] || 'pill-progress'}">${STATUS[item.status]?.[0] || item.status}</span>`;
@@ -46,7 +46,7 @@ function render() {
   if (view === 'new') appRoot.innerHTML = renderNew();
   else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
   else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action'].includes(i.status)));
-  else if (view === 'application' && current) appRoot.innerHTML = renderApplication(current);
+  else if (view === 'application' && current) { appRoot.innerHTML = renderApplication(current); loadLiveShot(); }
   document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === view));
   const count = list.filter(i => ['review', 'action'].includes(i.status)).length;
   const badge = document.getElementById('review-count');
@@ -78,7 +78,15 @@ function timeline(item) {
   return `<div>${events.map(e => `<div class="step-line ${e.kind}"><time>${hhmm(e.at)}</time><span>${e.kind === 'step' ? '→ ' : ''}${safe(e.text)}</span></div>`).join('')}</div>`;
 }
 function liveScreen(item) {
-  return `<section class="card card-pad"><h2 class="section-title">Écran de l’agent</h2><div class="browser"><div class="browser-top"><span class="browser-dots">● ● ●</span>${safe(host(item.url))}</div><img class="live-shot" id="live-shot" alt="Capture du navigateur de l’agent" src="/api/applications/${safe(item.id)}/capture?t=${captureStamp}" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'shot-empty',textContent:'Capture disponible dès que l’agent ouvre la page.'}))"></div><p class="footnote">Capture mise à jour toutes les quelques secondes pendant le travail de l’agent.</p></section>`;
+  const working = ['queued', 'running', 'sending'].includes(item.status);
+  return `<section class="card card-pad"><div class="layout-header" style="margin-bottom:12px"><h2 class="section-title" style="margin:0">Écran de l’agent</h2>${working ? '<span class="pill pill-progress">En direct</span>' : ''}</div><div class="browser"><div class="browser-top"><span class="browser-dots">● ● ●</span><span id="live-url">${safe(host(item.url))}</span></div><img class="live-shot" id="live-shot" alt="Navigateur de l’agent" hidden><div class="shot-empty" id="live-empty">L’image apparaît dès que l’agent ouvre la page.</div></div><p class="footnote">${working ? 'Image rafraîchie environ toutes les 2 secondes.' : 'Dernier état connu du navigateur.'}</p></section>`;
+}
+function loadLiveShot() {
+  const img = document.getElementById('live-shot');
+  if (!img || !currentId) return;
+  const next = new Image();
+  next.onload = () => { img.src = next.src; img.hidden = false; const empty = document.getElementById('live-empty'); if (empty) empty.hidden = true; };
+  next.src = `/api/applications/${currentId}/capture?t=${Date.now()}`;
 }
 function proofs(item) {
   if (!item.captures?.length) return '';
@@ -88,11 +96,15 @@ function proofs(item) {
 function renderApplication(item) {
   const head = `${back()}${flash ? `<div class="alert alert-info" role="status">${safe(flash)}</div>` : ''}<div class="layout-header"><div>${heading(host(item.url), title(item), item.offre ? `${item.offre.entreprise}${item.offre.lieu ? ' · ' + item.offre.lieu : ''}` : item.url)}</div>${pill(item)}</div>`;
   if (['queued', 'running', 'sending'].includes(item.status)) {
-    return `${head}<div class="grid-2"><section class="card card-pad"><h2 class="section-title"><span class="spinner"></span> ${item.status === 'sending' ? 'Envoi en cours' : 'L’agent travaille'}</h2>${timeline(item)}</section>${liveScreen(item)}</div>`;
+    const stopButton = item.status !== 'sending' ? '<div class="button-row" style="margin-bottom:14px"><button class="btn btn-danger" data-action="stop">■ Arrêter l’agent</button></div>' : '<p class="footnote" style="margin-top:0">L’envoi ne peut plus être arrêté sans risque.</p>';
+    return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><h2 class="section-title"><span class="spinner"></span> ${item.status === 'sending' ? 'Envoi en cours' : item.status === 'queued' ? 'En attente de l’agent' : 'L’agent travaille'}</h2>${stopButton}${timeline(item)}</section></div>`;
+  }
+  if (item.status === 'paused') {
+    return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>Agent arrêté</strong>Rien n’a été envoyé. Il est resté sur la page affichée.</div><div class="button-row"><button class="btn btn-primary" data-action="resume">▶ Reprendre où il en était</button><button class="btn btn-outline" data-action="relaunch">Recommencer depuis le début</button></div><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
   }
   if (item.status === 'action') {
     const a = item.action || {};
-    return `${head}<div class="grid-2"><section class="card card-pad"><div class="alert"><strong>L’agent a besoin de toi${a.type ? ` · ${safe(a.type)}` : ''}</strong>${safe(a.message)}</div>${a.question ? `<p class="lead" style="margin-bottom:16px">${safe(a.question)}</p>` : ''}<form id="answer-form"><div class="field"><label for="answer">Ta réponse à l’agent</label><textarea id="answer" name="text" required placeholder="Ex. : utilise la disponibilité « septembre 2027 »."></textarea><span class="field-help">Ne mets jamais de mot de passe ici : la gestion sécurisée des comptes arrive avec le ticket #18.</span></div><button class="btn btn-primary" type="submit">Envoyer la réponse et reprendre →</button></form></section><div class="stack">${liveScreen(item)}<section class="card card-pad"><h2 class="section-title">Journal</h2>${timeline(item)}</section></div></div>`;
+    return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>L’agent a besoin de toi${a.type ? ` · ${safe(a.type)}` : ''}</strong>${safe(a.message)}</div>${a.question ? `<p class="lead" style="margin-bottom:16px">${safe(a.question)}</p>` : ''}<form id="answer-form"><div class="field"><label for="answer">Ta réponse à l’agent</label><textarea id="answer" name="text" required placeholder="Ex. : utilise la disponibilité « septembre 2027 »."></textarea><span class="field-help">Ne mets jamais de mot de passe ici : la gestion sécurisée des comptes arrive avec le ticket #18.</span></div><button class="btn btn-primary" type="submit">Envoyer la réponse et reprendre →</button></form><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
   }
   if (item.status === 'review') {
     const r = item.report || {};
@@ -130,7 +142,7 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const action = button.dataset.action;
   if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; return; }
-  if (action === 'approve' || action === 'relaunch') {
+  if (['approve', 'relaunch', 'stop', 'resume'].includes(action)) {
     button.disabled = true;
     try {
       current = await api(`/api/applications/${currentId}/${action}`, { method: 'POST', body: action === 'approve' ? { reportHash: current.reportHash } : {} });
@@ -172,7 +184,7 @@ function connectStream() {
   source.onmessage = async message => {
     const { id, kind } = JSON.parse(message.data);
     if (kind === 'capture') {
-      if (view === 'application' && id === currentId) { captureStamp = Date.now(); const img = document.getElementById('live-shot'); if (img) img.src = `/api/applications/${id}/capture?t=${captureStamp}`; }
+      if (view === 'application' && id === currentId) loadLiveShot();
       return;
     }
     clearTimeout(pending);

@@ -46,20 +46,26 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
       report: null, action: null, result: null, captures: [], submitAttempted: false,
     });
     event(item, 'info', 'Dossier créé. En attente de l’agent.');
-    enqueue(item.id, () => runFill(item));
+    enqueue(item.id, signal => runFill(item, signal));
     return { item, existed: false };
   }
+
+  let running = null; // { id, controller, stoppedByUser }
 
   function enqueue(id, job) { queue.push({ id, job }); pump(); }
   async function pump() {
     if (busy || !queue.length) return;
     busy = true;
     const { id, job } = queue.shift();
+    running = { id, controller: new AbortController(), stoppedByUser: false };
     const timer = setInterval(() => refreshCapture(id), captureEveryMs);
-    try { await job(); } catch (error) {
+    try { await job(running.controller.signal); } catch (error) {
       const item = store.get(id);
       log(`[3abd] dossier ${id} : ${error.message}`);
-      if (item && item.status === 'sending') {
+      if (running.stoppedByUser && item && item.status !== 'sending') {
+        setStatus(item, 'paused');
+        event(item, 'info', "Agent arrêté à ta demande. Rien n'a été envoyé. Tu peux reprendre ou recommencer.");
+      } else if (item && item.status === 'sending') {
         item.result = { statut: 'incertain', confirmation: '', note: "Erreur pendant l'envoi : impossible de savoir si le clic a abouti." };
         setStatus(item, 'uncertain');
         event(item, 'error', 'Envoi incertain : erreur pendant l’envoi. Aucune nouvelle tentative automatique.');
@@ -69,15 +75,57 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
       }
     } finally {
       clearInterval(timer);
+      running = null;
       await refreshCapture(id);
       busy = false;
       pump();
     }
   }
 
+  // Arrêter : coupe la connexion du tour en cours, ce qui interrompt l'agent côté OpenClaw.
+  // Pendant l'envoi, on n'arrête pas : le clic a peut-être déjà eu lieu.
+  function stop(id) {
+    const item = store.get(id);
+    if (!item) return { error: 'Dossier introuvable.' };
+    if (item.status === 'sending') return { error: "L'envoi est en cours : il ne peut plus être arrêté sans risque." };
+    const waiting = queue.findIndex(entry => entry.id === id);
+    if (waiting >= 0) {
+      queue.splice(waiting, 1);
+      setStatus(item, 'paused');
+      event(item, 'info', "Agent arrêté à ta demande avant de démarrer. Rien n'a été envoyé.");
+      return { item };
+    }
+    if (running?.id === id && item.status === 'running') {
+      running.stoppedByUser = true;
+      running.controller.abort();
+      event(item, 'info', 'Arrêt demandé…');
+      return { item };
+    }
+    return { error: "L'agent ne travaille pas sur ce dossier en ce moment." };
+  }
+
+  const RESUME = "Reprends là où tu t'es arrêté. Observe d'abord la page actuelle (snapshot), puis continue le remplissage avec le profil, une action à la fois. Mêmes règles : aucun envoi, appelle dossier_pret à la fin.";
+
+  function resume(id) {
+    const item = store.get(id);
+    if (!item || item.status !== 'paused') return { error: "Ce dossier n'est pas en pause." };
+    if (item.submitAttempted) return { error: 'Un envoi a déjà été tenté pour ce dossier.' };
+    setStatus(item, 'queued');
+    event(item, 'info', 'Reprise demandée.');
+    // Reprise dans la même session (même « user ») : l'agent garde son historique et son onglet.
+    enqueue(id, async signal => { setStatus(item, 'running'); await handleCalls(item, await turn(item, RESUME, signal, false)); });
+    return { item };
+  }
+
+  let captureInFlight = false;
+  let captureFailures = 0;
   async function refreshCapture(id) {
-    const shot = await gateway.screenshot();
-    if (!shot) return;
+    if (captureInFlight) return; // une capture à la fois
+    captureInFlight = true;
+    let shot;
+    try { shot = await gateway.screenshot(); } finally { captureInFlight = false; }
+    if (!shot) { if (++captureFailures % 20 === 1) log(`[3abd] capture du navigateur indisponible (${captureFailures})`); return; }
+    captureFailures = 0;
     const state = live.get(id) || {};
     state.capture = { ...shot, at: now() };
     live.set(id, state);
@@ -92,11 +140,11 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     store.save();
   }
 
-  async function turn(item, input) {
+  async function turn(item, input, signal, continueResponse = true) {
     let pending = '';
     const result = await gateway.runTurn({
-      user: `3abd:${item.id}`, instructions: INSTRUCTIONS, tools: TOOLS, input,
-      previousResponseId: item.responseId,
+      user: `3abd:${item.session || item.id}`, instructions: INSTRUCTIONS, tools: TOOLS, input, signal,
+      previousResponseId: continueResponse ? item.responseId : null,
       onText(delta) {
         pending += delta;
         let index;
@@ -144,10 +192,10 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     }
   }
 
-  async function runFill(item) {
+  async function runFill(item, signal) {
     setStatus(item, 'running');
     event(item, 'info', "L'agent ouvre l'offre.");
-    const result = await turn(item, fillPrompt(item, profile));
+    const result = await turn(item, fillPrompt(item, profile), signal);
     await handleCalls(item, result);
   }
 
@@ -169,18 +217,19 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     setStatus(item, 'queued');
     event(item, 'info', 'Réponse transmise. L’agent reprend.');
     const input = callId ? [{ type: 'function_call_output', call_id: callId, output: `Réponse de l'étudiant : ${reply}` }] : reply;
-    enqueue(id, async () => { setStatus(item, 'running'); await handleCalls(item, await turn(item, input)); });
+    enqueue(id, async signal => { setStatus(item, 'running'); await handleCalls(item, await turn(item, input, signal)); });
     return { item };
   }
 
   function relaunch(id) {
     const item = store.get(id);
-    if (!item || !['interrupted', 'failed'].includes(item.status)) return { error: 'Ce dossier ne peut pas être relancé.' };
+    if (!item || !['interrupted', 'failed', 'paused'].includes(item.status)) return { error: 'Ce dossier ne peut pas être relancé.' };
     if (item.submitAttempted) return { error: 'Un envoi a déjà été tenté pour ce dossier : pas de relance automatique.' };
     item.responseId = null; item.pendingCall = null; item.report = null; item.result = null;
+    item.session = `${item.id}-${Date.now()}`; // nouvelle session : l'agent repart de zéro
     setStatus(item, 'queued');
     event(item, 'info', 'Dossier relancé depuis le début.');
-    enqueue(id, () => runFill(item));
+    enqueue(id, signal => runFill(item, signal));
     return { item };
   }
 
@@ -195,6 +244,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     event(item, 'info', 'Dossier validé. L’agent clique une seule fois sur l’envoi.');
     const callId = item.pendingCall?.callId;
     enqueue(id, async () => {
+      // Pas de signal d'arrêt pendant l'envoi : couper au milieu laisserait un clic incertain.
       const result = await turn(item, [{ type: 'function_call_output', call_id: callId, output: SUBMIT_ORDER }]);
       const done = result.calls.find(c => c.name === 'envoi_effectue');
       if (done) return finishSubmit(item, done.args);
@@ -204,7 +254,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
   }
 
   return {
-    create, answer, approve, relaunch,
+    create, answer, approve, relaunch, stop, resume,
     capture: id => live.get(id)?.capture || null,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     isBusy: () => busy, queueLength: () => queue.length, ACTIVE,

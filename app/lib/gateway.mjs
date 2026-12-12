@@ -67,7 +67,7 @@ export function createGateway({ url, token, fetchImpl = fetch }) {
         method: 'POST', headers, signal: AbortSignal.timeout(20000),
         body: JSON.stringify({ tool: 'browser', args: { action: 'screenshot', profile: 'openclaw' } }),
       });
-      if (!response.ok) return null;
+      if (!response.ok) { console.log(`[3abd] capture : HTTP ${response.status}`); return null; }
       const json = await response.json();
       const image = json?.result?.content?.find(part => part.type === 'image' && part.data);
       return image ? { data: image.data, mimeType: image.mimeType || 'image/png', url: json.result?.details?.url || null } : null;

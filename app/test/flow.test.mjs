@@ -95,3 +95,30 @@ test('redémarrage : les dossiers survivent', async () => {
   const afterList = (await api('/api/applications')).json;
   assert.equal(afterList.length, before);
 });
+
+test('arrêter puis reprendre l’agent', async () => {
+  const created = await api('/api/applications', { url: 'https://portail.test/lent/5' });
+  await waitFor(created.json.id, ['running']);
+  await new Promise(r => setTimeout(r, 500));
+  const abortedBefore = gateway.stats.aborted;
+  const stop = await api(`/api/applications/${created.json.id}/stop`, {});
+  assert.equal(stop.status, 200);
+  const paused = await waitFor(created.json.id, ['paused']);
+  assert.ok(paused.events.some(e => /arrêté à ta demande/.test(e.text)));
+  await new Promise(r => setTimeout(r, 300));
+  assert.ok(gateway.stats.aborted > abortedBefore, 'la connexion vers l’agent est coupée');
+  const stepsAtStop = paused.events.filter(e => e.kind === 'step').length;
+  await new Promise(r => setTimeout(r, 800));
+  const still = (await api(`/api/applications/${created.json.id}`)).json;
+  assert.equal(still.events.filter(e => e.kind === 'step').length, stepsAtStop, 'plus aucune étape après l’arrêt');
+  const resume = await api(`/api/applications/${created.json.id}/resume`, {});
+  assert.equal(resume.status, 200);
+  await waitFor(created.json.id, ['review']);
+});
+
+test('on ne peut pas arrêter un dossier qui ne tourne pas', async () => {
+  const list = (await api('/api/applications')).json;
+  const done = list.find(i => i.status === 'confirmed');
+  const r = await api(`/api/applications/${done.id}/stop`, {});
+  assert.equal(r.status, 409);
+});
