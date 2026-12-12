@@ -90,7 +90,9 @@ L'étudiant peut aussi coller un CV en texte : 3abd le met en page en PDF avec l
 
 ## 5. Dépôt du PDF par l'agent
 
-Le Chrome de l'agent tourne dans le service `browser`. Le PDF choisi y est copié avant le remplissage, dans `/data/files/`, et l'agent reçoit son chemin pour le déposer dans le champ « CV » du formulaire. Si le portail n'offre qu'une fenêtre de sélection de fichier, l'étudiant peut aussi le déposer lui-même en prenant la main : le fichier est dans le même dossier.
+Le Chrome de l'agent tourne dans le service `browser`. Le PDF figé y est copié dès que le CV est retenu, dans `/data/files/`, par un petit serveur protégé par un jeton (`browser/files-server.py`). Quand l'agent arrive au champ CV, il appelle l'outil `deposer_cv` : **c'est 3abd qui dépose le fichier**, via le protocole DevTools de Chrome (`DOM.setFileInputFiles`), dans le champ fichier le plus probable (libellé « CV », « Resume »…, y compris un champ masqué derrière un bouton « Choisir un fichier »). Le modèle ne manipule jamais le fichier.
+
+Pourquoi ce chemin : l'outil de dépôt d'OpenClaw n'accepte que des fichiers de son propre dossier interne, et un fichier joint à `/v1/responses` est converti en texte pour le modèle, pas conservé comme fichier. Vérifié en local : le PDF arrive dans le bon champ (pas celui de la photo) et la page réagit comme pour un dépôt manuel. Limite : les champs situés dans un cadre d'une autre origine (certains logiciels de recrutement intégrés) ne sont pas encore couverts. Si le portail n'offre qu'une fenêtre de sélection de fichier, l'étudiant peut aussi le déposer lui-même en prenant la main : le fichier est dans le même dossier.
 
 ## 6. Modèle de données
 

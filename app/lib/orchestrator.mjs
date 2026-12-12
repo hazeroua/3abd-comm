@@ -1,12 +1,14 @@
 // Orchestration des dossiers : un seul agent navigateur, donc une seule exécution à la fois.
 // Règles clés : l'envoi n'a lieu qu'après validation, une seule fois ; sans preuve, « envoi incertain ».
 import { randomUUID, createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { renderCvPdf as renderPdf } from './cv.mjs';
 import { INSTRUCTIONS, TOOLS, fillPrompt, SUBMIT_ORDER, releasePrompt } from './agent-contract.mjs';
 import { canonicalUrl } from './store.mjs';
 
 const ACTIVE = new Set(['running', 'sending']);
 
-export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4000, resizeOnControl = true, log = console.log }) {
+export function createOrchestrator({ store, gateway, profile, cvService = null, browserFiles = null, captureEveryMs = 4000, resizeOnControl = true, log = console.log }) {
   const listeners = new Set();
   const live = new Map(); // id -> { capture, narration }
   const queue = [];
@@ -120,7 +122,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     setStatus(item, 'queued');
     event(item, 'info', 'Reprise demandée.');
     // Reprise dans la même session (même « user ») : l'agent garde son historique et son onglet.
-    enqueue(id, async signal => { setStatus(item, 'running'); await handleCalls(item, await turn(item, RESUME, signal, false)); });
+    enqueue(id, async signal => { setStatus(item, 'running'); await agentStep(item, RESUME, signal, false); });
     return { item };
   }
 
@@ -168,6 +170,151 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     return result;
   }
 
+  // ——— Boucle d'agent : certains outils sont traités au fil de l'eau, sans arrêter le dossier ———
+  const fco = (callId, output) => [{ type: 'function_call_output', call_id: callId, output }];
+  async function agentStep(item, input, signal, continueResponse = true) {
+    for (let round = 0; round < 12; round++) {
+      const result = await turn(item, input, signal, continueResponse);
+      const call = result.calls.find(c => ['offre_lue', 'deposer_cv', 'dossier_pret', 'action_requise', 'echec', 'envoi_effectue'].includes(c.name));
+      if (call?.name === 'deposer_cv') { input = fco(call.callId, await attachCv(item, call.args)); continueResponse = true; continue; }
+      if (call?.name === 'offre_lue') {
+        const next = await onOffer(item, call);
+        if (next === null) return; // arrêt sur l'étape « CV à revoir »
+        input = fco(call.callId, next); continueResponse = true; continue;
+      }
+      return handleCalls(item, result);
+    }
+    throw new Error("trop d'allers-retours avec l'agent");
+  }
+
+  // ——— CV : choix, verdict, CV figé, dépôt ———
+  async function onOffer(item, call) {
+    item.offre = { ...call.args };
+    item.pendingCall = { name: 'offre_lue', callId: call.callId };
+    event(item, 'info', `Offre lue : ${call.args.intitule} · ${call.args.entreprise}.`);
+    const cvs = cvService ? store.cvs().filter(cv => cv.fiche) : store.cvs();
+    if (!cvs.length) {
+      item.cv = { verdict: { statut: 'a_revoir', score: 0, raisons: ['Ta bibliothèque de CV est vide : ajoute un CV, fais-en générer un, ou continue sans CV.'], manquants: [] } };
+      setStatus(item, 'cv'); event(item, 'info', 'CV à revoir : aucun CV dans la bibliothèque.');
+      return null;
+    }
+    if (!cvService) {
+      item.cv = { verdict: { statut: 'non_evalue', score: null, raisons: ['Évaluation automatique indisponible (modèle non configuré).'], manquants: [] } };
+      return useCv(item, cvs[0].id, 'auto');
+    }
+    event(item, 'info', 'Choix du CV le plus adapté…');
+    let verdict;
+    try { verdict = await cvService.evaluate(item.offre, cvs); }
+    catch (error) {
+      item.cv = { verdict: { statut: 'a_revoir', score: null, raisons: [`Évaluation impossible : ${error.message}`], manquants: [] } };
+      setStatus(item, 'cv'); event(item, 'error', `Évaluation du CV impossible : ${error.message}`);
+      return null;
+    }
+    const chosen = store.cv(verdict.cv_id);
+    item.cv = { cvId: chosen.id, nom: chosen.nom, verdict };
+    if (verdict.statut === 'bon') { event(item, 'info', `CV retenu : « ${chosen.nom} » (${verdict.score}/100).`); return useCv(item, chosen.id, 'auto'); }
+    setStatus(item, 'cv');
+    event(item, 'info', `CV à revoir : « ${chosen.nom} » (${verdict.score}/100). L’agent attend ta décision.`);
+    return null;
+  }
+
+  async function useCv(item, cvId, choix) {
+    const cv = store.cv(cvId);
+    if (!cv) throw new Error('CV introuvable');
+    store.freezeCv(item.id, cvId);
+    item.cv = { ...(item.cv || {}), cvId, nom: cv.nom, fiche: cv.fiche, fige: true, choix, figeLe: now() };
+    if (browserFiles?.enabled) {
+      const safe = cv.nom.normalize('NFD').replace(/[^\w -]/g, '').replace(/\s+/g, '-').slice(0, 40) || 'CV';
+      try {
+        item.cv.cheminNavigateur = await browserFiles.upload(`${safe}-${item.id.slice(0, 8)}.pdf`, readFileSync(store.frozenCvPath(item.id)));
+      } catch (error) { event(item, 'error', `Copie du CV dans le navigateur impossible : ${error.message}`); }
+    }
+    store.save();
+    return `CV retenu : « ${cv.nom} ». Quand le formulaire demande le CV, appelle deposer_cv : 3abd le joindra. Continue maintenant la candidature (formulaire, profil), sans rien envoyer.`;
+  }
+
+  const NO_CV = "Aucun CV ne sera joint pour ce dossier. Continue la candidature ; si le CV est obligatoire, appelle action_requise.";
+
+  async function attachCv(item, args) {
+    if (!item.cv?.fige) return NO_CV;
+    if (!browserFiles?.enabled || !item.cv.cheminNavigateur) return "Le dépôt automatique n'est pas disponible. Appelle action_requise de type prise_de_main pour que l'étudiant dépose son CV.";
+    try {
+      const done = await browserFiles.attach({ path: item.cv.cheminNavigateur, pageUrl: live.get(item.id)?.capture?.url, hint: args?.libelle_champ });
+      item.cv.depose = { fichier: done.name, le: now(), page: done.pageUrl };
+      event(item, 'info', `CV joint au formulaire : ${done.name}.`); store.save();
+      return `CV déposé dans le champ (${done.name}). Vérifie sur la page qu'il apparaît, puis continue.`;
+    } catch (error) {
+      event(item, 'error', `Dépôt automatique du CV impossible : ${error.message}`);
+      return `Le dépôt automatique a échoué (${error.message}). Appelle action_requise de type prise_de_main : l'étudiant déposera le fichier lui-même (il est dans le dossier /data/files du navigateur).`;
+    }
+  }
+
+  // Décision de l'étudiant sur l'étape « CV à revoir ».
+  function cvDecision(id, body) {
+    const item = store.get(id);
+    if (!item || item.status !== 'cv') return { error: "Ce dossier n'attend pas de décision sur le CV." };
+    const callId = item.pendingCall?.callId;
+    const resumeWith = (text, note) => {
+      setStatus(item, 'queued'); event(item, 'info', note);
+      enqueue(id, async signal => { setStatus(item, 'running'); await agentStep(item, fco(callId, text), signal); });
+      return { item };
+    };
+    if (body.action === 'use') {
+      if (!store.cv(body.cvId)) return { error: 'CV introuvable.' };
+      item.cv = { ...(item.cv || {}), proposition: null };
+      return (async () => resumeWith(await useCv(item, body.cvId, body.cvId === item.cv?.cvId ? 'envoyer_quand_meme' : 'choisi'), `CV choisi : « ${store.cv(body.cvId).nom} ». L’agent reprend.`))();
+    }
+    if (body.action === 'skip') { item.cv = { ...(item.cv || {}), fige: false, choix: 'sans_cv' }; return resumeWith(NO_CV, 'Tu continues sans CV. L’agent reprend.'); }
+    if (body.action === 'reevaluate') {
+      return (async () => {
+        const next = await onOffer(item, { callId, args: item.offre });
+        if (next !== null) return resumeWith(next, 'Le nouveau CV convient. L’agent reprend.');
+        return { item };
+      })();
+    }
+    if (body.action === 'generate') {
+      if (!cvService) return { error: 'Génération indisponible (modèle non configuré).' };
+      if (item.cv?.generation === 'en_cours') return { error: 'Une génération est déjà en cours.' };
+      item.cv = { ...(item.cv || {}), generation: 'en_cours', erreurGeneration: null };
+      event(item, 'info', 'Génération d’un CV adapté à l’offre…'); store.save(); notify(item);
+      (async () => {
+        try {
+          const content = await cvService.generate({ offre: item.offre, cvs: store.cvs(), verdict: item.cv?.verdict, instructions: String(body.instructions || '').slice(0, 800) });
+          const cv = await addGeneratedCv(content, item.offre);
+          item.cv = { ...item.cv, generation: 'fini', proposition: { cvId: cv.id, nonInclus: content.non_inclus || [] } };
+          event(item, 'info', `CV généré : « ${cv.nom} ». Aperçu disponible.`);
+        } catch (error) {
+          item.cv = { ...item.cv, generation: 'erreur', erreurGeneration: error.message };
+          event(item, 'error', `Génération impossible : ${error.message}`);
+        }
+        store.save(); notify(item);
+      })();
+      return { item };
+    }
+    return { error: 'Action inconnue.' };
+  }
+
+  // ——— Bibliothèque ———
+  async function addCvFromPdf(nom, buffer) {
+    if (!buffer.subarray(0, 4).equals(Buffer.from('%PDF'))) throw new Error('Le fichier n’est pas un PDF.');
+    if (buffer.length > 5 * 1024 * 1024) throw new Error('PDF trop lourd (5 Mo maximum).');
+    const fiche = cvService ? await cvService.describe(buffer.toString('base64')) : null;
+    return store.addCv({ id: randomUUID(), nom: String(nom || fiche?.titre || 'Mon CV').slice(0, 80), origine: 'depose', ajouteLe: now(), taille: buffer.length, fiche, ficheValidee: false }, buffer);
+  }
+  async function addGeneratedCv(content, offre) {
+    const buffer = await renderPdf(content, offre?.langue === 'en' ? 'en' : 'fr');
+    const faits = [...(content.experiences || []).flatMap(e => [`${e.poste} — ${e.organisation} (${e.dates})`, ...(e.puces || [])]), ...(content.formations || []).flatMap(f => [`${f.intitule} — ${f.etablissement} (${f.dates})`, ...(f.details || [])])];
+    const fiche = { titre: content.titre, resume: content.profil, postes_vises: [offre?.intitule].filter(Boolean), points_forts: [], competences: content.competences || [], langue: offre?.langue === 'en' ? 'en' : 'fr', niveau: '', longueur_pages: 1, faits, identite: { prenom_nom: content.nom, ...content.contact } };
+    return store.addCv({ id: randomUUID(), nom: `${content.titre || 'CV adapté'} · ${offre?.entreprise || ''}`.trim().slice(0, 80), origine: 'genere', ajouteLe: now(), fiche, ficheValidee: false, contenu: content }, buffer);
+  }
+  async function addCvFromText(nom, text) {
+    if (!cvService) throw new Error('Mise en forme indisponible (modèle non configuré).');
+    const content = await cvService.fromText(text);
+    const buffer = await renderPdf(content, 'fr');
+    const fiche = await cvService.describe(buffer.toString('base64'));
+    return store.addCv({ id: randomUUID(), nom: String(nom || content.titre || 'CV collé').slice(0, 80), origine: 'colle', ajouteLe: now(), fiche, ficheValidee: false, contenu: content }, buffer);
+  }
+
   async function handleCalls(item, result) {
     const call = result.calls.find(c => ['dossier_pret', 'action_requise', 'echec', 'envoi_effectue'].includes(c.name));
     if (!call) {
@@ -202,8 +349,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
   async function runFill(item, signal) {
     setStatus(item, 'running');
     event(item, 'info', "L'agent ouvre l'offre.");
-    const result = await turn(item, fillPrompt(item, profile), signal);
-    await handleCalls(item, result);
+    await agentStep(item, fillPrompt(item, profile), signal);
   }
 
   async function finishSubmit(item, args) {
@@ -224,7 +370,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     setStatus(item, 'queued');
     event(item, 'info', 'Réponse transmise. L’agent reprend.');
     const input = callId ? [{ type: 'function_call_output', call_id: callId, output: `Réponse de l'étudiant : ${reply}` }] : reply;
-    enqueue(id, async signal => { setStatus(item, 'running'); await handleCalls(item, await turn(item, input, signal)); });
+    enqueue(id, async signal => { setStatus(item, 'running'); await agentStep(item, input, signal); });
     return { item };
   }
 
@@ -232,7 +378,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
   // ——— Prise de main : l'étudiant pilote lui-même le navigateur de l'agent ———
   // Les gestes vont directement au navigateur via /tools/invoke : aucun modèle ne les voit.
   const VIEWPORT = { width: 1280, height: 800 };
-  const CONTROLLABLE = new Set(['running', 'queued', 'paused', 'action', 'review', 'interrupted', 'failed']);
+  const CONTROLLABLE = new Set(['running', 'queued', 'paused', 'action', 'review', 'interrupted', 'failed', 'cv']);
 
   async function enterControl(item) {
     item.controlFrom = item.status === 'action' ? 'action' : item.status;
@@ -304,7 +450,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     setStatus(item, 'queued');
     event(item, 'info', `Tu as rendu la main à l’agent.${message ? ` Ton message : « ${message} »` : ''}`);
     const input = answerPending ? [{ type: 'function_call_output', call_id: callId, output: releasePrompt(message) }] : releasePrompt(message);
-    enqueue(id, async signal => { setStatus(item, 'running'); await handleCalls(item, await turn(item, input, signal, Boolean(answerPending))); });
+    enqueue(id, async signal => { setStatus(item, 'running'); await agentStep(item, input, signal, Boolean(answerPending)); });
     pump();
     return { item };
   }
@@ -316,7 +462,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     const item = store.get(id);
     if (!item || !['interrupted', 'failed', 'paused'].includes(item.status)) return { error: 'Ce dossier ne peut pas être relancé.' };
     if (item.submitAttempted) return { error: 'Un envoi a déjà été tenté pour ce dossier : pas de relance automatique.' };
-    item.responseId = null; item.pendingCall = null; item.report = null; item.result = null;
+    item.responseId = null; item.pendingCall = null; item.report = null; item.result = null; item.cv = null;
     item.session = `${item.id}-${Date.now()}`; // nouvelle session : l'agent repart de zéro
     setStatus(item, 'queued');
     event(item, 'info', 'Dossier relancé depuis le début.');
@@ -346,6 +492,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
 
   return {
     create, answer, approve, relaunch, stop, resume, takeControl, controlAction, releaseControl,
+    cvDecision, addCvFromPdf, addCvFromText, notifyAll: () => { for (const listener of listeners) listener('cvs'); },
     capture: id => live.get(id)?.capture || null,
     // Capture à la demande (page ouverte, agent à l'arrêt), au plus une toutes les 2 secondes.
     async captureNow(id) {

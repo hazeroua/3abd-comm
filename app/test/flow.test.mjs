@@ -6,13 +6,14 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFakeGateway } from './fake-gateway.mjs';
+import { startFakeLlm } from './fake-llm.mjs';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
-let gateway; let server; let base; const dataDir = mkdtempSync(join(tmpdir(), '3abd-'));
+let gateway; let server; let base; let llm; const dataDir = mkdtempSync(join(tmpdir(), '3abd-'));
 const PORT = 4391;
 
 function startServer() {
-  const child = spawn(process.execPath, ['server.mjs'], { cwd: appDir, env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token, DASHBOARD_PASSWORD: '', CAPTURE_EVERY_MS: '200' }, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['server.mjs'], { cwd: appDir, env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token, DASHBOARD_PASSWORD: '', CAPTURE_EVERY_MS: '200', ANTHROPIC_API_KEY: 'test', ANTHROPIC_BASE_URL: llm.url }, stdio: 'ignore' });
   return new Promise(resolve => setTimeout(() => resolve(child), 600));
 }
 const api = async (path, body) => {
@@ -29,12 +30,38 @@ async function waitFor(id, statuses, timeout = 8000) {
   throw new Error(`statut attendu ${statuses} non atteint`);
 }
 
-before(async () => { gateway = await startFakeGateway({ delayMs: 20 }); server = await startServer(); base = `http://127.0.0.1:${PORT}`; });
-after(() => { server.kill(); gateway.server.close(); });
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+before(async () => {
+  gateway = await startFakeGateway({ delayMs: 20 }); llm = await startFakeLlm(); server = await startServer(); base = `http://127.0.0.1:${PORT}`;
+});
+after(() => { server.kill(); gateway.server.close(); llm.server.close(); });
 
 test('santé : agent connecté', async () => {
   const { json } = await api('/api/health');
   assert.equal(json.gateway.ok, true);
+});
+
+test('bibliothèque vide : CV à revoir, puis continuer sans CV', async () => {
+  const created = await api('/api/applications', { url: 'https://portail.test/vide/0' });
+  const cv = await waitFor(created.json.id, ['cv']);
+  assert.match(cv.cv.verdict.raisons[0], /vide/);
+  assert.equal((await api(`/api/applications/${cv.id}/cv`, { action: 'skip' })).status, 200);
+  await waitFor(cv.id, ['review']);
+});
+
+test('bibliothèque : dépôt d’un PDF, fiche générée puis corrigée', async () => {
+  const bad = await api('/api/cvs', { nom: 'Pas un PDF', data: Buffer.from('bonjour').toString('base64') });
+  assert.equal(bad.status, 400);
+  const added = await api('/api/cvs', { nom: 'CV marketing', data: PDF });
+  assert.equal(added.status, 201);
+  assert.equal(added.json.fiche.titre, 'CV marketing');
+  assert.ok(added.json.fiche.faits.length >= 2);
+  assert.equal(added.json.fiche.identite, undefined, 'l’identité n’est pas renvoyée au navigateur');
+  const edited = await api(`/api/cvs/${added.json.id}`, { fiche: { titre: 'CV marketing digital', competences: 'Excel, Canva, Google Analytics', langue: 'fr' } });
+  assert.deepEqual(edited.json.fiche.competences, ['Excel', 'Canva', 'Google Analytics']);
+  assert.equal(edited.json.ficheValidee, true);
+  const pdf = await fetch(`${base}/api/cvs/${added.json.id}/pdf`);
+  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
 });
 
 test('parcours complet : remplissage, validation unique, confirmation', async () => {
@@ -171,3 +198,50 @@ test('prise de main pendant que l’agent travaille, puis restitution', async ()
   await waitFor(created.json.id, ['review']);
   await waitFor(other.json.id, ['review']);
 });
+
+test('CV bon : choisi, figé, dépôt demandé par l’agent', async () => {
+  const created = await api('/api/applications', { url: 'https://portail.test/offre/cv-bon' });
+  const review = await waitFor(created.json.id, ['review']);
+  assert.equal(review.cv.verdict.statut, 'bon');
+  assert.equal(review.cv.fige, true);
+  const frozen = await fetch(`${base}/api/applications/${review.id}/cv.pdf`);
+  assert.equal(frozen.status, 200, 'le CV figé du dossier est disponible');
+  assert.ok(review.events.some(e => /CV retenu/.test(e.text)));
+});
+
+test('CV à revoir : raisons, génération sans invention, utilisation', async () => {
+  const created = await api('/api/applications', { url: 'https://portail.test/anglais/cv' });
+  const step = await waitFor(created.json.id, ['cv']);
+  assert.equal(step.cv.verdict.statut, 'a_revoir');
+  assert.match(step.cv.verdict.raisons[0], /anglais/);
+  assert.equal((await api(`/api/applications/${step.id}/cv`, { action: 'generate', instructions: 'Mets en avant le marketing' })).status, 200);
+  let withProposal;
+  for (let i = 0; i < 50 && !(withProposal?.cv?.proposition); i++) { await new Promise(r => setTimeout(r, 100)); withProposal = (await api(`/api/applications/${step.id}`)).json; }
+  assert.ok(withProposal.cv.proposition.cvId, 'une proposition de CV est disponible');
+  assert.deepEqual(withProposal.cv.proposition.nonInclus, ['Salesforce'], 'les éléments absents sont signalés, pas ajoutés');
+  const proposed = await fetch(`${base}/api/cvs/${withProposal.cv.proposition.cvId}/pdf`);
+  assert.equal(proposed.status, 200);
+  assert.equal((await api(`/api/applications/${step.id}/cv`, { action: 'use', cvId: withProposal.cv.proposition.cvId })).status, 200);
+  const review = await waitFor(step.id, ['review']);
+  assert.equal(review.cv.cvId, withProposal.cv.proposition.cvId);
+  assert.equal(review.cv.choix, 'choisi');
+});
+
+test('CV à revoir : envoyer quand même', async () => {
+  const created = await api('/api/applications', { url: 'https://portail.test/anglais/quand-meme-' + Date.now() });
+  const step = await waitFor(created.json.id, ['cv', 'review']);
+  assert.equal(step.status, 'cv');
+  await api(`/api/applications/${step.id}/cv`, { action: 'use', cvId: step.cv.cvId });
+  const review = await waitFor(step.id, ['review']);
+  assert.equal(review.cv.choix, 'envoyer_quand_meme');
+});
+
+test('CV à revoir : déposer un CV fait ailleurs puis réévaluer', async () => {
+  const created = await api('/api/applications', { url: 'https://portail.test/anglais/ailleurs' });
+  const step = await waitFor(created.json.id, ['cv']);
+  await api('/api/cvs', { nom: 'CV anglais', data: PDF });
+  assert.equal((await api(`/api/applications/${step.id}/cv`, { action: 'reevaluate' })).status, 200);
+  const review = await waitFor(step.id, ['review']);
+  assert.equal(review.cv.nom, 'CV anglais');
+});
+

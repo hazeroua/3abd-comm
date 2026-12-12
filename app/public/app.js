@@ -7,12 +7,15 @@ let formError = '';
 let flash = '';
 let loginNeeded = false;
 let vnc = false; // bureau distant noVNC disponible
+let cvs = [];
+let cvAvailable = false;
+let editingCv = null;
 
 const STATUS = {
   queued: ['En attente', 'pill-progress'], running: ['L’agent travaille', 'pill-progress'], action: ['Action requise', 'pill-action'],
   review: ['À relire', 'pill-review'], sending: ['Envoi en cours', 'pill-progress'], confirmed: ['Confirmé', 'pill-confirm'],
   uncertain: ['Envoi incertain', 'pill-uncertain'], failed: ['Impossible', 'pill-failed'], interrupted: ['Interrompu', 'pill-failed'],
-  paused: ['Arrêté', 'pill-action'], control: ['Tu as la main', 'pill-review'],
+  paused: ['Arrêté', 'pill-action'], control: ['Tu as la main', 'pill-review'], cv: ['CV à revoir', 'pill-action'],
 };
 const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pill = item => `<span class="pill ${STATUS[item.status]?.[1] || 'pill-progress'}">${STATUS[item.status]?.[0] || item.status}</span>`;
@@ -46,10 +49,11 @@ function render() {
   if (loginNeeded) { appRoot.innerHTML = renderLogin(); return; }
   if (view === 'new') appRoot.innerHTML = renderNew();
   else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
-  else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action'].includes(i.status)));
+  else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action', 'cv'].includes(i.status)));
+  else if (view === 'cvs') appRoot.innerHTML = renderCvs();
   else if (view === 'application' && current) { appRoot.innerHTML = renderApplication(current); loadLiveShot(); }
   document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === view));
-  const count = list.filter(i => ['review', 'action'].includes(i.status)).length;
+  const count = list.filter(i => ['review', 'action', 'cv'].includes(i.status)).length;
   const badge = document.getElementById('review-count');
   if (badge) { badge.textContent = String(count); badge.hidden = count === 0; }
 }
@@ -128,6 +132,47 @@ function renderControl(item, head) {
   <hr class="divider"><form id="release-form"><div class="field"><label for="release-note">Message pour l’agent (facultatif)</label><textarea id="release-note" name="note" placeholder="Ex. : je suis connecté, continue le formulaire."></textarea><span class="field-help">Ne mets pas de mot de passe ici : ce message est lu par l’agent.</span></div><button class="btn btn-primary" type="submit">▶ Rendre la main à l’agent</button></form>
   <h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
 }
+
+// ——— Rubrique « Mes CV » ———
+const ORIGINE = { depose: 'Déposé', genere: 'Généré par 3abd', colle: 'Collé en texte' };
+function cvCard(cv) {
+  const f = cv.fiche || {};
+  if (editingCv === cv.id) {
+    return `<article class="card card-pad"><form class="cv-edit-form" data-cv="${safe(cv.id)}"><div class="field"><label>Nom du CV</label><input name="nom" value="${safe(cv.nom)}"></div><div class="field"><label>Titre</label><input name="titre" value="${safe(f.titre)}"></div><div class="field"><label>Résumé</label><textarea name="resume">${safe(f.resume)}</textarea></div><div class="field-row"><div class="field"><label>Postes visés (séparés par des virgules)</label><input name="postes_vises" value="${safe((f.postes_vises || []).join(', '))}"></div><div class="field"><label>Langue</label><select name="langue">${['fr', 'en', 'autre'].map(l => `<option value="${l}" ${f.langue === l ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div><div class="field"><label>Compétences (séparées par des virgules)</label><textarea name="competences">${safe((f.competences || []).join(', '))}</textarea></div><div class="button-row"><button class="btn btn-primary" type="submit">Enregistrer la fiche</button><button class="btn btn-outline" type="button" data-cv-cancel>Annuler</button></div></form></article>`;
+  }
+  return `<article class="card card-pad cv-card"><div class="layout-header" style="margin-bottom:10px"><div><h3 class="section-title" style="margin:0 0 4px">${safe(cv.nom)}</h3><span class="muted tiny">${safe(ORIGINE[cv.origine] || '')} · ${new Date(cv.ajouteLe).toLocaleDateString('fr-FR')}${f.langue ? ` · ${safe(f.langue.toUpperCase())}` : ''}</span></div><span class="pill ${cv.ficheValidee ? 'pill-confirm' : 'pill-review'}">${cv.ficheValidee ? 'Fiche validée' : 'Fiche à vérifier'}</span></div>
+  ${f.resume ? `<p class="lead" style="font-size:13px;margin:0 0 10px">${safe(f.resume)}</p>` : '<p class="muted tiny">Pas de fiche (modèle non configuré).</p>'}
+  ${f.postes_vises?.length ? `<div class="fact-row"><span>Postes visés</span><span>${safe(f.postes_vises.join(', '))}</span></div>` : ''}
+  ${f.competences?.length ? `<div class="fact-row"><span>Compétences</span><span>${safe(f.competences.slice(0, 10).join(', '))}</span></div>` : ''}
+  <div class="button-row" style="margin-top:14px"><a class="btn btn-outline" href="/api/cvs/${safe(cv.id)}/pdf" target="_blank" rel="noopener">Voir le PDF</a><button class="btn btn-outline" data-cv-edit="${safe(cv.id)}">Corriger la fiche</button><button class="btn btn-danger" data-cv-delete="${safe(cv.id)}">Retirer</button></div></article>`;
+}
+function renderCvs() {
+  return `${formError ? `<div class="alert alert-error" role="alert">${safe(formError)}</div>` : ''}${heading('MES CV', 'Ta bibliothèque de CV.', 'Pour chaque offre, 3abd choisit le CV le plus adapté et te dit s’il convient. La fiche de chaque CV sert à ce choix : vérifie-la.')}
+  <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Ajouter un CV</h2><form id="cv-upload-form"><div class="field"><label for="cv-file">Fichier PDF (5 Mo maximum)</label><input id="cv-file" name="file" type="file" accept="application/pdf" required></div><div class="field"><label for="cv-nom">Nom (facultatif)</label><input id="cv-nom" name="nom" placeholder="Ex. CV marketing, CV anglais"></div><div class="button-row"><button class="btn btn-primary" type="submit">Ajouter →</button></div><p class="footnote">${cvAvailable ? 'L’IA lit le CV et rédige sa fiche (quelques secondes).' : 'Modèle non configuré : le CV est ajouté sans fiche.'}</p></form>
+  <details class="answer-details"><summary>Coller un CV en texte</summary><form id="cv-text-form" style="margin-top:12px"><div class="field"><label for="cv-texte">Texte du CV</label><textarea id="cv-texte" name="texte" rows="8" required placeholder="Colle ici un CV préparé ailleurs (ChatGPT…)."></textarea></div><div class="field"><label>Nom (facultatif)</label><input name="nom"></div><button class="btn btn-secondary" type="submit">Mettre en page et ajouter</button></form></details></section>
+  <aside class="card side-card"><h3>Comment ça marche ?</h3><div class="mini-step"><span class="step-number">1</span><span>Tu déposes un ou plusieurs CV : général, marketing, anglais…</span></div><div class="mini-step"><span class="step-number">2</span><span>Pour chaque offre, 3abd choisit le meilleur et donne un verdict.</span></div><div class="mini-step"><span class="step-number">3</span><span>S’il ne convient pas, tu vois pourquoi et tu choisis : le générer avec 3abd, le faire ailleurs, ou l’envoyer quand même.</span></div></aside></div>
+  <section style="margin-top:30px"><h2 class="section-title">${cvs.length} CV dans ta bibliothèque</h2><div class="application-list">${cvs.length ? cvs.map(cvCard).join('') : '<section class="card empty"><div class="empty-symbol">❐</div><h2>Aucun CV pour le moment.</h2><p>Ajoute ton CV actuel pour commencer.</p></section>'}</div></section>`;
+}
+
+function renderCvStep(item, head) {
+  const c = item.cv || {}; const v = c.verdict || {}; const p = c.proposition;
+  const options = cvs.map(cv => `<option value="${safe(cv.id)}" ${cv.id === c.cvId ? 'selected' : ''}>${safe(cv.nom)}</option>`).join('');
+  return `${head}<div class="alert"><strong>Le CV est à revoir avant de remplir le formulaire.</strong>Rien n’a été rempli ni envoyé. L’agent attend ta décision.</div>
+  <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Verdict${v.score != null ? ` · ${safe(v.score)}/100` : ''}</h2>
+  ${c.nom ? `<div class="fact-row"><span>CV le plus adapté</span><span><a href="/api/cvs/${safe(c.cvId)}/pdf" target="_blank" rel="noopener">${safe(c.nom)}</a></span></div>` : ''}
+  <ul class="reasons">${(v.raisons || []).map(r => `<li>${safe(r)}</li>`).join('')}</ul>
+  ${v.manquants?.length ? `<div class="alert alert-info"><strong>Demandé par l’offre, absent de tes CV</strong>${v.manquants.map(safe).join(' · ')}</div>` : ''}
+  ${item.offre ? `<details class="answer-details"><summary>L’offre lue par l’agent</summary><p class="lead" style="font-size:13px">${safe(item.offre.resume || '')}</p>${item.offre.competences_demandees?.length ? `<div class="fact-row"><span>Compétences demandées</span><span>${safe(item.offre.competences_demandees.join(', '))}</span></div>` : ''}</details>` : ''}
+  </section>
+  <section class="card card-pad"><h2 class="section-title">Que veux-tu faire ?</h2>
+  ${p ? `<div class="cv-proposal"><h3 class="section-title" style="font-size:15px">Proposition de 3abd</h3><iframe class="pdf-frame" src="/api/cvs/${safe(p.cvId)}/pdf" title="Aperçu du CV généré"></iframe>${p.nonInclus?.length ? `<p class="footnote">Non ajouté car absent de tes CV : ${safe(p.nonInclus.join(', '))}.</p>` : ''}<div class="button-row"><button class="btn btn-primary" data-cv-action="use" data-cv-id="${safe(p.cvId)}">Utiliser ce CV →</button></div></div><hr class="divider">` : ''}
+  ${cvAvailable ? `<form class="cv-generate-form"><div class="field"><label for="gen-instr">${p ? 'Retoucher' : 'Générer avec 3abd'}</label><textarea id="gen-instr" name="instructions" rows="2" placeholder="Facultatif : « mets en avant le marketing digital », « plus court »…"></textarea><span class="field-help">Uniquement à partir des faits de tes CV : rien n’est inventé.</span></div><button class="btn btn-secondary" type="submit" ${c.generation === 'en_cours' ? 'disabled' : ''}>${c.generation === 'en_cours' ? '<span class="spinner"></span> Génération en cours…' : p ? 'Générer une nouvelle version' : 'Générer un CV adapté'}</button>${c.erreurGeneration ? `<p class="footnote" style="color:#9b4e39">${safe(c.erreurGeneration)}</p>` : ''}</form><hr class="divider">` : ''}
+  <form id="cv-elsewhere-form"><div class="field"><label for="cv-elsewhere">Je l’ai fait ailleurs : déposer le PDF</label><input id="cv-elsewhere" name="file" type="file" accept="application/pdf" required></div><button class="btn btn-secondary" type="submit">Déposer et réévaluer</button></form><hr class="divider">
+  ${cvs.length ? `<div class="field"><label for="cv-choice">Envoyer quand même avec</label><select id="cv-choice">${options}</select></div><div class="button-row"><button class="btn btn-outline" data-cv-action="use-selected">Utiliser ce CV</button><button class="btn btn-text" data-cv-action="skip">Continuer sans CV</button></div>` : '<button class="btn btn-outline" data-cv-action="skip">Continuer sans CV</button>'}
+  </section></div><section class="card card-pad" style="margin-top:20px"><h2 class="section-title">Journal</h2>${timeline(item)}</section>`;
+}
+
+const fileToBase64 = file => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(file); });
 function renderApplication(item) {
   const head = `${back()}${flash ? `<div class="alert alert-info" role="status">${safe(flash)}</div>` : ''}<div class="layout-header"><div>${heading(host(item.url), title(item), item.offre ? `${item.offre.entreprise}${item.offre.lieu ? ' · ' + item.offre.lieu : ''}` : item.url)}</div>${pill(item)}</div>`;
   if (['queued', 'running', 'sending'].includes(item.status)) {
@@ -145,12 +190,13 @@ function renderApplication(item) {
     return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>L’agent a besoin de toi${a.type ? ` · ${safe(a.type)}` : ''}</strong>${safe(a.message)}</div>${a.question ? `<p class="lead" style="margin-bottom:16px">${safe(a.question)}</p>` : ''}<form id="answer-form"><div class="field"><label for="answer">Ta réponse à l’agent</label><textarea id="answer" name="text" required placeholder="Ex. : utilise la disponibilité « septembre 2027 »."></textarea><span class="field-help">Ne mets jamais de mot de passe ici : la gestion sécurisée des comptes arrive avec le ticket #18.</span></div><div class="button-row"><button class="btn btn-primary" type="submit">Envoyer la réponse et reprendre →</button><button class="btn btn-outline" type="button" data-action="take">🖐 Prendre la main</button></div></form><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
   }
   if (item.status === 'control') return renderControl(item, head);
+  if (item.status === 'cv') return renderCvStep(item, head);
   if (item.status === 'review') {
     const r = item.report || {};
     return `${head}<div class="alert alert-info"><strong>Rien n’a été envoyé.</strong>${safe(r.resume || 'Le formulaire est rempli. Vérifie chaque valeur avant de valider.')}</div>
     <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Ce qui serait envoyé</h2><table class="fields-table"><tbody>${(r.champs || []).map(c => `<tr><td>${safe(c.libelle)}</td><td>${safe(c.valeur)}</td></tr>`).join('')}</tbody></table>
     ${r.questions_sans_reponse?.length ? `<div class="alert"><strong>Laissé vide</strong>${r.questions_sans_reponse.map(safe).join('<br>')}</div>` : ''}
-    <div class="fact-row"><span>Bouton d’envoi repéré</span><span>${safe(r.bouton_envoi)}</span></div><div class="fact-row"><span>Portail</span><span>${safe(host(item.url))}</span></div></section>
+    ${item.cv?.fige ? `<div class="fact-row"><span>CV joint</span><span><a href="/api/applications/${safe(item.id)}/cv.pdf" target="_blank" rel="noopener">${safe(item.cv.nom)}</a>${item.cv.depose ? ' · déposé ✓' : ' · pas encore déposé'}</span></div>` : '<div class="fact-row"><span>CV joint</span><span>Aucun</span></div>'}<div class="fact-row"><span>Bouton d’envoi repéré</span><span>${safe(r.bouton_envoi)}</span></div><div class="fact-row"><span>Portail</span><span>${safe(host(item.url))}</span></div></section>
     <section class="card card-pad"><h2 class="section-title">Formulaire rempli par l’agent</h2>${item.captures?.length ? `<img class="proof" alt="Formulaire rempli" src="/api/captures/${safe(item.captures[item.captures.length - 1].name)}">` : '<p class="muted tiny">Pas de capture.</p>'}</section></div>
     <section class="card card-pad review-actions"><div class="button-row"><button class="btn btn-primary" data-action="approve">Valider et envoyer une seule fois →</button><button class="btn btn-outline" data-action="take">🖐 Corriger moi-même dans le navigateur</button></div><p class="footnote">L’agent cliquera une seule fois sur « ${safe(r.bouton_envoi)} ». Sans confirmation claire du portail, le dossier passera en « envoi incertain », sans nouvelle tentative.</p></section>
     <details class="answer-details"><summary>Journal de l’agent</summary>${timeline(item)}</details>`;
@@ -168,7 +214,7 @@ function renderApplication(item) {
 async function go(next, id) {
   view = next; formError = '';
   if (id) currentId = id;
-  try { await refreshList(); if (view === 'application') await refreshCurrent(); } catch {}
+  try { await refreshList(); if (view === 'application') await refreshCurrent(); if (view === 'cvs' || view === 'application') cvs = await api('/api/cvs'); } catch {}
   render(); window.scrollTo(0, 0);
 }
 
@@ -190,6 +236,19 @@ document.addEventListener('click', async event => {
     const dot = document.getElementById('click-dot');
     if (dot) { dot.style.left = `${fx * 100}%`; dot.style.top = `${fy * 100}%`; dot.hidden = false; setTimeout(() => { dot.hidden = true; }, 900); }
     return control({ op: 'click', fx, fy }, 'Clic');
+  }
+  const cvEdit = event.target.closest('[data-cv-edit]');
+  if (cvEdit) { editingCv = cvEdit.dataset.cvEdit; return render(); }
+  if (event.target.closest('[data-cv-cancel]')) { editingCv = null; return render(); }
+  const cvDelete = event.target.closest('[data-cv-delete]');
+  if (cvDelete) { try { await api(`/api/cvs/${cvDelete.dataset.cvDelete}/delete`, { method: 'POST', body: {} }); } catch (error) { flash = error.message; } return go('cvs'); }
+  const cvAction = event.target.closest('[data-cv-action]');
+  if (cvAction) {
+    cvAction.disabled = true;
+    const action = cvAction.dataset.cvAction;
+    const body = action === 'use' ? { action: 'use', cvId: cvAction.dataset.cvId } : action === 'use-selected' ? { action: 'use', cvId: document.getElementById('cv-choice').value } : { action };
+    try { await api(`/api/applications/${currentId}/cv`, { method: 'POST', body }); flash = ''; } catch (error) { flash = error.message; }
+    return go('application');
   }
   const key = event.target.closest('[data-key]');
   if (key) return control({ op: 'key', key: key.dataset.key }, key.textContent.trim());
@@ -238,6 +297,28 @@ document.addEventListener('submit', async event => {
       flash = created.existed ? 'Cette offre a déjà un dossier : 3abd le rouvre au lieu d’en créer un second.' : '';
       return go('application', created.id);
     }
+    if (event.target.id === 'cv-upload-form' || event.target.id === 'cv-elsewhere-form') {
+      const file = event.target.querySelector('input[type=file]').files[0];
+      if (!file) return;
+      if (button) button.innerHTML = '<span class="spinner"></span> Lecture du CV…';
+      const added = await api('/api/cvs', { method: 'POST', body: { nom: data.nom || file.name.replace(/\.pdf$/i, ''), data: await fileToBase64(file) } });
+      if (event.target.id === 'cv-elsewhere-form') { await api(`/api/applications/${currentId}/cv`, { method: 'POST', body: { action: 'reevaluate' } }); return go('application'); }
+      editingCv = added.id; flash = '';
+      return go('cvs');
+    }
+    if (event.target.id === 'cv-text-form') {
+      if (button) button.innerHTML = '<span class="spinner"></span> Mise en page…';
+      const added = await api('/api/cvs', { method: 'POST', body: { nom: data.nom, texte: data.texte } });
+      editingCv = added.id; return go('cvs');
+    }
+    if (event.target.classList.contains('cv-edit-form')) {
+      await api(`/api/cvs/${event.target.dataset.cv}`, { method: 'POST', body: { nom: data.nom, fiche: { titre: data.titre, resume: data.resume, postes_vises: data.postes_vises, competences: data.competences, langue: data.langue } } });
+      editingCv = null; return go('cvs');
+    }
+    if (event.target.classList.contains('cv-generate-form')) {
+      await api(`/api/applications/${currentId}/cv`, { method: 'POST', body: { action: 'generate', instructions: data.instructions } });
+      return go('application');
+    }
     if (event.target.id === 'type-form') {
       const input = document.getElementById('type-text');
       await control({ op: 'text', text: input.value }, 'Saisie');
@@ -254,7 +335,7 @@ document.addEventListener('submit', async event => {
     }
   } catch (error) {
     if (error.message === 'login') return;
-    formError = error.message; flash = event.target.id === 'answer-form' ? error.message : flash; render();
+    formError = error.message; flash = ['answer-form', 'cv-elsewhere-form'].includes(event.target.id) || event.target.classList.contains('cv-generate-form') ? error.message : flash; render();
   } finally { if (button) button.disabled = false; }
 });
 
@@ -263,6 +344,7 @@ function connectStream() {
   let pending = null;
   source.onmessage = async message => {
     const { id, kind } = JSON.parse(message.data);
+    if (id === 'cvs') { if (view === 'cvs' && !editingCv) { try { cvs = await api('/api/cvs'); render(); } catch {} } return; }
     if (kind === 'capture') {
       if (view === 'application' && id === currentId) loadLiveShot();
       return;
@@ -283,13 +365,13 @@ let booted = false;
 async function boot() {
   if (booted) return;
   booted = true;
-  try { vnc = Boolean((await api('/api/session')).vnc); } catch {}
+  try { const session = await api('/api/session'); vnc = Boolean(session.vnc); cvAvailable = Boolean(session.cv); } catch {}
   await refreshHealth(); setInterval(refreshHealth, 30000);
   connectStream();
 }
 
 (async function start() {
-  try { vnc = Boolean((await api('/api/session')).vnc); } catch { return; } // l'écran de connexion appellera boot()
+  try { const session = await api('/api/session'); vnc = Boolean(session.vnc); cvAvailable = Boolean(session.cv); } catch { return; } // l'écran de connexion appellera boot()
   await boot();
   await go('new');
 })();

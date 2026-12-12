@@ -1,0 +1,27 @@
+// Faux modèle (API Messages) pour les tests de la rubrique CV.
+import http from 'node:http';
+
+export function startFakeLlm() {
+  const stats = { calls: [] };
+  const server = http.createServer(async (req, res) => {
+    let raw = ''; for await (const c of req) raw += c;
+    const body = JSON.parse(raw || '{}');
+    const tool = body.tool_choice?.name;
+    const text = JSON.stringify(body.messages);
+    stats.calls.push(tool);
+    let input;
+    if (tool === 'fiche_cv') input = { titre: 'CV marketing', resume: 'Étudiante en école de commerce, orientée marketing.', postes_vises: ['stage marketing'], points_forts: ['analyse'], competences: ['Excel', 'Canva'], langue: 'fr', niveau: 'Bac+4', longueur_pages: 1, faits: ['Programme Grande École (2025-2028)', 'Projet campagne de communication (2026)', 'Excel et Canva'], identite: { prenom_nom: 'Camille Durand', email: 'camille.test@example.com', telephone: '0600000000', ville: 'Paris' } };
+    else if (tool === 'verdict_cv') {
+      const ids = [...text.matchAll(/\\"cv_id\\": ?\\"([\w-]+)\\"/g)].map(m => m[1]);
+      const english = /\\"langue\\": ?\\"en\\"/.test(text.split('Fiches des CV')[0]);
+      const hasEnglishCv = /CV anglais/.test(text);
+      input = english && !hasEnglishCv
+        ? { cv_id: ids[0], statut: 'a_revoir', score: 42, raisons: ["L'offre est en anglais, ton CV est en français."], manquants: ['CV en anglais'] }
+        : { cv_id: ids[ids.length - 1], statut: 'bon', score: 86, raisons: ['Orientation marketing cohérente.'], manquants: [] };
+    } else if (tool === 'cv_adapte') input = { nom: 'Camille Durand', titre: 'Marketing intern', contact: { email: 'camille.test@example.com', telephone: '0600000000', ville: 'Paris' }, profil: 'Business school student focused on marketing.', formations: [{ intitule: 'Programme Grande École', etablissement: 'École de commerce', dates: '2025-2028', details: [], sources: [1] }], experiences: [{ poste: 'Communication campaign project', organisation: 'School', dates: '2026', puces: ['Analysed a campaign'], sources: [2] }], competences: ['Excel', 'Canva'], langues: ['French', 'English'], non_inclus: ['Salesforce'] };
+    else if (tool === 'cv_colle') input = { nom: 'Camille Durand', titre: 'CV collé', contact: { email: '', telephone: '', ville: '' }, profil: 'Profil', formations: [], experiences: [], competences: [], langues: [], non_inclus: [] };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ content: [{ type: 'tool_use', id: 't1', name: tool, input }], usage: { input_tokens: 10, output_tokens: 10 } }));
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, url: `http://127.0.0.1:${server.address().port}`, stats })));
+}

@@ -1,0 +1,80 @@
+// Fichiers à joindre : copie du PDF dans le Chrome de l'agent (service « browser »)
+// puis dépôt dans le champ fichier de la page, via le protocole DevTools (CDP).
+// Le dépôt passe par 3abd, pas par le modèle : le fichier déposé est exactement celui du dossier.
+
+export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/files', fetchImpl = fetch, WebSocketImpl = globalThis.WebSocket }) {
+  const enabled = Boolean(filesUrl && token && cdpUrl);
+
+  async function upload(name, buffer) {
+    const response = await fetchImpl(`${filesUrl.replace(/\/$/, '')}/files/${encodeURIComponent(name)}`, {
+      method: 'PUT', body: buffer, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/pdf' },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) throw new Error(`copie du fichier refusée (HTTP ${response.status} ${await response.text()})`);
+    return `${filesDir}/${name}`;
+  }
+
+  function cdpSession(wsUrl) {
+    const socket = new WebSocketImpl(wsUrl);
+    let id = 0; const pending = new Map();
+    const opened = new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = () => reject(new Error('connexion CDP impossible')); });
+    socket.onmessage = message => {
+      const data = JSON.parse(typeof message.data === 'string' ? message.data : Buffer.from(message.data).toString());
+      if (data.id && pending.has(data.id)) {
+        const { resolve, reject } = pending.get(data.id); pending.delete(data.id);
+        data.error ? reject(new Error(data.error.message)) : resolve(data.result);
+      }
+    };
+    return {
+      async send(method, params = {}) {
+        await opened;
+        return new Promise((resolve, reject) => {
+          const callId = ++id; pending.set(callId, { resolve, reject });
+          socket.send(JSON.stringify({ id: callId, method, params }));
+          setTimeout(() => { if (pending.delete(callId)) reject(new Error(`CDP ${method} : délai dépassé`)); }, 15000);
+        });
+      },
+      close: () => socket.close(),
+    };
+  }
+
+  // Trouve le champ fichier le plus probable pour un CV, y compris dans les cadres de même origine.
+  const FIND_INPUT = `(() => {
+    const docs = [document];
+    for (const frame of document.querySelectorAll('iframe')) { try { if (frame.contentDocument) docs.push(frame.contentDocument); } catch {} }
+    const inputs = docs.flatMap(d => [...d.querySelectorAll('input[type=file]')]).filter(i => !i.disabled);
+    const hint = (__HINT__ || '').toLowerCase();
+    const describe = i => [i.name, i.id, i.accept, i.getAttribute('aria-label'), i.closest('label')?.textContent,
+      i.labels && [...i.labels].map(l => l.textContent).join(' '), i.parentElement?.textContent?.slice(0, 200)].join(' ').toLowerCase();
+    const score = i => { const t = describe(i); let s = 0;
+      if (/cv|resume|résumé|curriculum/.test(t)) s += 5; if (/pdf/.test(t)) s += 1; if (/lettre|cover|motivation|photo/.test(t)) s -= 4;
+      if (hint && t.includes(hint)) s += 3; return s; };
+    inputs.sort((a, b) => score(b) - score(a));
+    return inputs[0] || null;
+  })()`;
+
+  async function pickPage(pageUrl) {
+    const list = await (await fetchImpl(`${cdpUrl.replace(/\/$/, '')}/json/list`, { signal: AbortSignal.timeout(10000) })).json();
+    const pages = list.filter(t => t.type === 'page' && !/^(devtools|chrome|about):/.test(t.url));
+    return pages.find(t => pageUrl && t.url === pageUrl) || pages[0] || null;
+  }
+
+  // Dépose le fichier (chemin sur la machine du Chrome) dans le meilleur champ fichier de la page.
+  async function attach({ path, pageUrl, hint }) {
+    const target = await pickPage(pageUrl);
+    if (!target) throw new Error('aucune page ouverte dans le navigateur de l’agent');
+    const cdp = cdpSession(target.webSocketDebuggerUrl);
+    try {
+      const found = await cdp.send('Runtime.evaluate', { expression: FIND_INPUT.replace('__HINT__', JSON.stringify(hint || '')) });
+      const objectId = found?.result?.objectId;
+      if (!objectId) throw new Error('aucun champ de dépôt de fichier sur la page');
+      await cdp.send('DOM.setFileInputFiles', { files: [path], objectId });
+      const check = await cdp.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this.files && this.files[0] ? this.files[0].name : null; }', returnByValue: true });
+      const name = check?.result?.value;
+      if (!name) throw new Error('le champ n’a pas accepté le fichier');
+      return { name, pageUrl: target.url };
+    } finally { cdp.close(); }
+  }
+
+  return { enabled, upload, attach };
+}
