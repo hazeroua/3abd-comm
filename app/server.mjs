@@ -140,3 +140,9 @@ server.once('error', error => {
   server.listen(port, '0.0.0.0');
 });
 server.listen(port, '::');
+
+// Contrôle de connexion à l'agent au démarrage, visible dans les journaux (sans aucun secret).
+setTimeout(async () => {
+  const health = await gateway.health();
+  console.log(`3abd dashboard : agent OpenClaw ${health.ok ? 'connecté' : `indisponible — ${health.reason}`}`);
+}, 3000);
