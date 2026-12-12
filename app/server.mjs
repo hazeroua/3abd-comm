@@ -1,5 +1,6 @@
 // Serveur du dashboard 3abd : API, interface et lien avec l'agent OpenClaw.
 import http from 'node:http';
+import net from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
@@ -16,11 +17,13 @@ const dataDir = env.DATA_DIR || join(here, '..', '.data');
 const password = env.DASHBOARD_PASSWORD || '';
 const sessionSecret = env.SESSION_SECRET || randomBytes(32).toString('hex');
 const profilePath = env.PROFILE_PATH || join(here, 'config', 'profil-fictif.json');
+// Bureau distant (noVNC) du navigateur de l'agent, relayé derrière l'authentification du dashboard.
+const vncUrl = env.BROWSER_VNC_URL ? new URL(env.BROWSER_VNC_URL) : null;
 
 const store = createStore(dataDir);
-const gateway = createGateway({ url: env.OPENCLAW_GATEWAY_URL, token: env.OPENCLAW_GATEWAY_TOKEN });
+const gateway = createGateway({ url: env.OPENCLAW_GATEWAY_URL, token: env.OPENCLAW_GATEWAY_TOKEN, profile: env.OPENCLAW_BROWSER_PROFILE || 'openclaw' });
 const profile = JSON.parse(readFileSync(profilePath, 'utf8'));
-const orchestrator = createOrchestrator({ store, gateway, profile, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500) });
+const orchestrator = createOrchestrator({ store, gateway, profile, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !vncUrl });
 
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const security = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'cache-control': 'no-store' };
@@ -58,6 +61,24 @@ function publicView(item, full = false) {
   return view;
 }
 
+// Fichiers de noVNC (pages et scripts), servis par le service « browser ».
+async function proxyVnc(request, response, upstreamPath) {
+  if (request.method !== 'GET') return send(response, 405, 'Méthode non autorisée.');
+  try {
+    const upstream = await fetch(new URL(upstreamPath, vncUrl), { signal: AbortSignal.timeout(15000) });
+    const type = upstream.headers.get('content-type') || 'application/octet-stream';
+    response.writeHead(upstream.status, { 'content-type': type, 'x-content-type-options': 'nosniff', 'x-frame-options': 'SAMEORIGIN', 'cache-control': upstreamPath.startsWith('/vnc_lite.html') ? 'no-store' : 'private, max-age=300', 'referrer-policy': 'no-referrer' });
+    let body = Buffer.from(await upstream.arrayBuffer());
+    // Vue en direct : on masque la barre d'état de noVNC pour ne garder que l'écran.
+    if (upstreamPath.startsWith('/vnc_lite.html') && upstreamPath.includes('view_only=1')) {
+      body = Buffer.from(body.toString('utf8').replace('</head>', '<style>#top_bar{display:none!important}#screen{top:0!important}html,body{background:#1b2b2f}</style></head>'));
+    }
+    response.end(body);
+  } catch (error) {
+    send(response, 502, `Bureau distant injoignable (${error.message}).`);
+  }
+}
+
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   const path = url.pathname;
@@ -74,7 +95,12 @@ const server = http.createServer(async (request, response) => {
     }
     if (path.startsWith('/api/') && !authenticated(request)) return send(response, 401, { error: 'Connexion requise.' });
 
-    if (path === '/api/session') return send(response, 200, { ok: true, passwordRequired: Boolean(password) });
+    if (path === '/api/session') return send(response, 200, { ok: true, passwordRequired: Boolean(password), vnc: Boolean(vncUrl) });
+    if (path.startsWith('/vnc/')) {
+      if (!authenticated(request)) return send(response, 401, 'Connexion requise.');
+      if (!vncUrl) return send(response, 404, 'Bureau distant non configuré.');
+      return proxyVnc(request, response, path.slice('/vnc'.length) + url.search);
+    }
     if (path === '/api/health') return send(response, 200, { gateway: await gateway.health(), busy: orchestrator.isBusy(), queue: orchestrator.queueLength() });
     if (path === '/api/stream') {
       response.writeHead(200, { ...security, 'content-type': 'text/event-stream', connection: 'keep-alive' });
@@ -135,6 +161,26 @@ const server = http.createServer(async (request, response) => {
     console.error('[3abd]', error.message);
     return send(response, 500, { error: 'Erreur interne.' });
   }
+});
+
+// Flux WebSocket de noVNC : relayé octet par octet vers websockify, seulement pour une session connectée.
+server.on('upgrade', (request, socket, head) => {
+  const path = new URL(request.url, 'http://localhost').pathname;
+  if (!vncUrl || path !== '/vnc/websockify' || !authenticated(request)) {
+    socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    return;
+  }
+  const upstream = net.connect(Number(vncUrl.port || 80), vncUrl.hostname, () => {
+    const headers = Object.entries(request.headers)
+      .filter(([name]) => !['host', 'cookie', 'origin'].includes(name))
+      .map(([name, value]) => `${name}: ${value}`);
+    upstream.write([`GET /websockify HTTP/1.1`, `host: ${vncUrl.host}`, ...headers].join('\r\n') + '\r\n\r\n');
+    if (head?.length) upstream.write(head);
+    socket.pipe(upstream).pipe(socket);
+  });
+  const close = () => { socket.destroy(); upstream.destroy(); };
+  upstream.on('error', close); socket.on('error', close);
+  upstream.setTimeout(0); socket.setTimeout(0);
 });
 
 // '::' couvre IPv4 et IPv6 (le réseau privé Railway est en IPv6) ; repli sur IPv4 si IPv6 est absent.

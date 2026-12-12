@@ -12,3 +12,10 @@ details.answer-details{border:1px solid #e6ebe4;border-radius:10px;padding:13px 
 @media(max-width:980px){.grid-live{grid-template-columns:1fr}.grid-live .card:last-child{max-height:none}}
 [hidden]{display:none!important}
 .shot-wrap{position:relative;line-height:0}.live-shot.clickable{cursor:crosshair}.click-dot{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;border:3px solid #e6a668;background:rgba(230,166,104,.35);pointer-events:none}.key-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.btn-key{min-height:34px;padding:6px 10px;font-size:11px}.control-surface{outline:3px solid #cfdcf0;outline-offset:2px}
+.vnc-frame{display:block;width:100%;aspect-ratio:16/10;border:0;background:#1b2b2f}
+.vnc-modal{position:fixed;inset:0;z-index:100;background:#0f1d21;display:flex;flex-direction:column}
+.vnc-modal-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:10px 16px;background:#183138;color:#eaf1ed;font-size:13px}
+.vnc-modal-bar .muted{color:#a9c2b8}
+.vnc-release{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.vnc-release input{min-width:260px;border-radius:9px;border:1px solid #35595a;background:#203e44;color:#fff;padding:9px 12px}
+.vnc-frame-full{flex:1;width:100%;border:0;background:#0f1d21}
+@media(max-width:700px){.vnc-release input{min-width:0;flex:1}}

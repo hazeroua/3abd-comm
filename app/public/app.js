@@ -6,6 +6,7 @@ let list = [];
 let formError = '';
 let flash = '';
 let loginNeeded = false;
+let vnc = false; // bureau distant noVNC disponible
 
 const STATUS = {
   queued: ['En attente', 'pill-progress'], running: ['L’agent travaille', 'pill-progress'], action: ['Action requise', 'pill-action'],
@@ -75,10 +76,14 @@ function renderList(kicker, h, items) {
 
 function timeline(item) {
   const events = [...item.events].reverse().slice(0, 40);
-  return `<div>${events.map(e => `<div class="step-line ${e.kind}"><time>${hhmm(e.at)}</time><span>${e.kind === 'step' ? '→ ' : ''}${safe(e.text)}</span></div>`).join('')}</div>`;
+  return `<div class="timeline-slot">${events.map(e => `<div class="step-line ${e.kind}"><time>${hhmm(e.at)}</time><span>${e.kind === 'step' ? '→ ' : ''}${safe(e.text)}</span></div>`).join('')}</div>`;
 }
+const vncSrc = viewOnly => `/vnc/vnc_lite.html?path=vnc/websockify&scale=true&reconnect=true${viewOnly ? '&view_only=1' : ''}`;
 function liveScreen(item) {
   const working = ['queued', 'running', 'sending'].includes(item.status);
+  if (vnc) {
+    return `<section class="card card-pad"><div class="layout-header" style="margin-bottom:12px"><h2 class="section-title" style="margin:0">Écran de l’agent</h2><span class="pill pill-progress">En direct</span></div><div class="browser"><div class="browser-top"><span class="browser-dots">● ● ●</span>${safe(host(item.url))} · vue seule</div><iframe class="vnc-frame" id="vnc-view" title="Écran de l’agent en direct" src="${vncSrc(true)}"></iframe></div><p class="footnote">Vidéo en direct du navigateur de l’agent. Pour agir toi-même, utilise « Prendre la main ».</p></section>`;
+  }
   return `<section class="card card-pad"><div class="layout-header" style="margin-bottom:12px"><h2 class="section-title" style="margin:0">Écran de l’agent</h2>${working ? '<span class="pill pill-progress">En direct</span>' : ''}</div><div class="browser"><div class="browser-top"><span class="browser-dots">● ● ●</span><span id="live-url">${safe(host(item.url))}</span></div><img class="live-shot" id="live-shot" alt="Navigateur de l’agent" hidden><div class="shot-empty" id="live-empty">L’image apparaît dès que l’agent ouvre la page.</div></div><p class="footnote">${working ? 'Image rafraîchie environ toutes les 2 secondes.' : 'Dernier état connu du navigateur.'}</p></section>`;
 }
 function loadLiveShot() {
@@ -103,7 +108,17 @@ function proofs(item) {
 }
 
 
+function renderControlModal(item, head) {
+  return `${head}<div class="alert alert-info"><strong>🖐 Tu as la main.</strong>L’agent est en pause. <button class="btn btn-text" data-action="open-modal">Rouvrir le bureau</button></div>
+  <div class="vnc-modal" id="vnc-modal" role="dialog" aria-modal="true" aria-label="Bureau du navigateur de l’agent">
+    <div class="vnc-modal-bar"><div><strong>🖐 Tu as la main</strong><span class="muted tiny"> · ${safe(host(item.url))} · souris, molette et clavier comme sur ta machine. Ce que tu tapes ne passe pas par l’IA.</span></div>
+      <form id="release-form" class="vnc-release"><input name="note" placeholder="Message pour l’agent (facultatif, pas de mot de passe)" aria-label="Message pour l’agent"><button class="btn btn-primary" type="submit">▶ Rendre la main à l’agent</button><button class="btn btn-outline" type="button" data-action="hide-modal" title="Masquer sans rendre la main">Réduire</button></form></div>
+    <iframe class="vnc-frame-full" id="vnc-control" title="Bureau du navigateur de l’agent" src="${vncSrc(false)}" allow="clipboard-read; clipboard-write"></iframe>
+  </div>
+  <section class="card card-pad"><h2 class="section-title">Journal</h2>${timeline(item)}</section>`;
+}
 function renderControl(item, head) {
+  if (vnc) return renderControlModal(item, head);
   return `${head}<div class="alert alert-info"><strong>🖐 Tu as la main. L’agent est en pause.</strong>Clique directement sur l’image pour cliquer dans la page. Ce que tu tapes ici va directement dans le navigateur, sans passer par l’IA.</div>
   <div class="grid-live"><section class="card card-pad"><div class="layout-header" style="margin-bottom:12px"><h2 class="section-title" style="margin:0">Navigateur de l’agent</h2><span class="pill pill-review">Contrôle manuel</span></div>
   <div class="browser control-surface"><div class="browser-top"><span class="browser-dots">● ● ●</span>${safe(host(item.url))}</div><div class="shot-wrap"><img class="live-shot clickable" id="live-shot" alt="Navigateur de l’agent : clique pour cliquer dans la page" hidden><span class="click-dot" id="click-dot" hidden></span></div><div class="shot-empty" id="live-empty">Chargement de la page…</div></div>
@@ -186,6 +201,8 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const action = button.dataset.action;
   if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; return; }
+  if (action === 'hide-modal') { const m = document.getElementById('vnc-modal'); if (m) m.hidden = true; return; }
+  if (action === 'open-modal') { const m = document.getElementById('vnc-modal'); if (m) m.hidden = false; return; }
   if (action === 'take') {
     button.disabled = true;
     try { current = await api(`/api/applications/${currentId}/control`, { method: 'POST', body: { op: 'take' } }); flash = ''; } catch (error) { flash = error.message; }
@@ -252,9 +269,12 @@ function connectStream() {
     }
     clearTimeout(pending);
     pending = setTimeout(async () => {
-      const typing = document.activeElement && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName);
+      const before = current?.status;
+      const typing = document.activeElement && ['TEXTAREA', 'INPUT', 'IFRAME'].includes(document.activeElement.tagName);
       try { await refreshList(); if (view === 'application' && id === currentId) await refreshCurrent(); } catch { return; }
-      if (!typing) render(); else { const badge = document.getElementById('review-count'); if (badge) { const c = list.filter(i => ['review', 'action'].includes(i.status)).length; badge.textContent = c; badge.hidden = !c; } }
+      const keepFrame = vnc && view === 'application' && id === currentId && before === current?.status && document.querySelector('iframe.vnc-frame, iframe.vnc-frame-full');
+      if (keepFrame) { document.querySelectorAll('.timeline-slot').forEach(slot => { slot.outerHTML = timeline(current); }); }
+      else if (!typing) render(); else { const badge = document.getElementById('review-count'); if (badge) { const c = list.filter(i => ['review', 'action'].includes(i.status)).length; badge.textContent = c; badge.hidden = !c; } }
     }, 250);
   };
 }
@@ -263,12 +283,13 @@ let booted = false;
 async function boot() {
   if (booted) return;
   booted = true;
+  try { vnc = Boolean((await api('/api/session')).vnc); } catch {}
   await refreshHealth(); setInterval(refreshHealth, 30000);
   connectStream();
 }
 
 (async function start() {
-  try { await api('/api/session'); } catch { return; } // l'écran de connexion appellera boot()
+  try { vnc = Boolean((await api('/api/session')).vnc); } catch { return; } // l'écran de connexion appellera boot()
   await boot();
   await go('new');
 })();
