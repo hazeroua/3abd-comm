@@ -1,0 +1,19 @@
+{
+  "avertissement": "Profil fictif de test. Ne pas utiliser pour une vraie candidature.",
+  "prenom": "Camille",
+  "nom": "Durand",
+  "email": "camille.test@example.com",
+  "telephone": "0600000000",
+  "ville": "Paris",
+  "formation": "Programme Grande École, école de commerce (fictive), 2e année, parcours marketing",
+  "recherche": "Stage ou alternance en marketing, communication ou business development",
+  "disponibilite": "Septembre 2027",
+  "mobilite": "Île-de-France",
+  "langues": ["Français (natif)", "Anglais (courant)"],
+  "competences": ["Analyse de données marketing", "Présentation orale", "Travail en équipe", "Excel", "Canva"],
+  "experiences": [
+    "Projet d'étude : analyse d'une campagne de communication et présentation des résultats",
+    "Organisation d'un événement étudiant (120 participants) et coordination d'une équipe de 6 personnes"
+  ],
+  "motivation_courte": "Je souhaite contribuer à des projets concrets en marketing et progresser au contact d'une équipe expérimentée."
+}

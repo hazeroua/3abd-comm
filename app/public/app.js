@@ -1,0 +1,199 @@
+const appRoot = document.getElementById('app');
+let view = 'new';
+let currentId = null;
+let current = null;
+let list = [];
+let formError = '';
+let flash = '';
+let loginNeeded = false;
+let captureStamp = Date.now();
+
+const STATUS = {
+  queued: ['En attente', 'pill-progress'], running: ['L’agent travaille', 'pill-progress'], action: ['Action requise', 'pill-action'],
+  review: ['À relire', 'pill-review'], sending: ['Envoi en cours', 'pill-progress'], confirmed: ['Confirmé', 'pill-confirm'],
+  uncertain: ['Envoi incertain', 'pill-uncertain'], failed: ['Impossible', 'pill-failed'], interrupted: ['Interrompu', 'pill-failed'],
+};
+const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const pill = item => `<span class="pill ${STATUS[item.status]?.[1] || 'pill-progress'}">${STATUS[item.status]?.[0] || item.status}</span>`;
+const host = url => { try { return new URL(url).hostname; } catch { return url; } };
+const title = item => item.offre?.intitule || host(item.url);
+const company = item => item.offre?.entreprise || 'Entreprise en cours de lecture';
+const hhmm = iso => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const heading = (kicker, h, lead) => `<div class="page-heading"><p class="eyebrow">${safe(kicker)}</p><h1 class="page-title">${safe(h)}</h1>${lead ? `<p class="lead">${safe(lead)}</p>` : ''}</div>`;
+const back = () => `<button type="button" class="back-link" data-nav="applications">← Mes candidatures</button>`;
+
+async function api(path, options = {}) {
+  const response = await fetch(path, { headers: { 'content-type': 'application/json' }, ...options, body: options.body ? JSON.stringify(options.body) : undefined });
+  if (response.status === 401) { loginNeeded = true; render(); throw new Error('login'); }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(data.error || 'Erreur'), { status: response.status });
+  return data;
+}
+
+async function refreshList() { list = await api('/api/applications'); }
+async function refreshCurrent() { if (currentId) current = await api(`/api/applications/${currentId}`); }
+async function refreshHealth() {
+  try {
+    const h = await api('/api/health');
+    const el = document.getElementById('health');
+    el.innerHTML = `<span class="health-dot ${h.gateway.ok ? 'ok' : 'ko'}"></span><span>${h.gateway.ok ? (h.busy ? 'Agent au travail' : 'Agent connecté') : 'Agent indisponible'}</span>`;
+    el.title = h.gateway.ok ? '' : h.gateway.reason;
+  } catch { /* géré par api() */ }
+}
+
+function render() {
+  if (loginNeeded) { appRoot.innerHTML = renderLogin(); return; }
+  if (view === 'new') appRoot.innerHTML = renderNew();
+  else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
+  else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action'].includes(i.status)));
+  else if (view === 'application' && current) appRoot.innerHTML = renderApplication(current);
+  document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === view));
+  const count = list.filter(i => ['review', 'action'].includes(i.status)).length;
+  const badge = document.getElementById('review-count');
+  if (badge) { badge.textContent = String(count); badge.hidden = count === 0; }
+}
+
+function renderLogin() {
+  return `<section class="card card-pad login-card"><h1 class="section-title">Connexion à 3abd</h1><form id="login-form"><div class="field"><label for="pw">Mot de passe du dashboard</label><input id="pw" name="password" type="password" required autocomplete="current-password"></div>${formError ? `<div class="alert alert-error">${safe(formError)}</div>` : ''}<button class="btn btn-primary" type="submit">Entrer →</button></form></section>`;
+}
+
+function renderNew() {
+  return `${heading('NOUVELLE CANDIDATURE', 'Colle une offre, l’agent s’occupe du reste.', 'L’agent ouvre l’offre, remplit le formulaire et s’arrête avant l’envoi. Tu valides avant que quoi que ce soit parte.')}
+  <div class="grid-2"><section class="card hero-card"><h2>Lancer l’agent</h2><p>Profil utilisé : Camille Durand (fictif, pour les essais).</p>
+  <form id="offer-form"><div class="field"><label for="offer-url">Lien de l’offre</label><input id="offer-url" name="url" type="url" required placeholder="https://..."><span class="field-help">Une même offre ne crée jamais deux dossiers.</span></div>
+  ${formError ? `<div class="alert alert-error" role="alert">${safe(formError)}</div>` : ''}<div class="button-row"><button class="btn btn-primary" type="submit">Lancer l’agent →</button><button class="btn btn-outline" type="button" data-action="sample">Formulaire de test</button></div></form></section>
+  <aside class="card side-card"><h3>Ce qui se passe</h3><div class="mini-step"><span class="step-number">1</span><span>L’agent OpenClaw ouvre l’offre dans son navigateur.</span></div><div class="mini-step"><span class="step-number">2</span><span>Tu vois chaque étape et l’écran de l’agent en direct.</span></div><div class="mini-step"><span class="step-number">3</span><span>Il s’arrête avant l’envoi. Tu relis, tu valides, il envoie une seule fois.</span></div></aside></div>
+  ${list.length ? `<section style="margin-top:37px"><h2 class="section-title">Dossiers récents</h2><div class="application-list">${list.slice(0, 3).map(row).join('')}</div></section>` : ''}`;
+}
+
+function row(item) {
+  return `<article class="card list-row"><div class="preview-banner" style="margin:0"><div class="company-mark">${safe((company(item)[0] || '?').toUpperCase())}</div><div><h3>${safe(title(item))}</h3><p>${safe(item.offre?.entreprise || host(item.url))}</p></div></div><div class="list-actions">${pill(item)}<button class="btn btn-outline" data-open="${safe(item.id)}">Ouvrir →</button></div></article>`;
+}
+function renderList(kicker, h, items) {
+  return `${heading(kicker, h)}${items.length ? `<div class="application-list">${items.map(row).join('')}</div>` : `<section class="card empty"><div class="empty-symbol">▤</div><h2>Rien ici pour le moment.</h2><p>Lance une candidature pour voir l’agent travailler.</p><button class="btn btn-primary" data-nav="new">Nouvelle candidature</button></section>`}`;
+}
+
+function timeline(item) {
+  const events = [...item.events].reverse().slice(0, 40);
+  return `<div>${events.map(e => `<div class="step-line ${e.kind}"><time>${hhmm(e.at)}</time><span>${e.kind === 'step' ? '→ ' : ''}${safe(e.text)}</span></div>`).join('')}</div>`;
+}
+function liveScreen(item) {
+  return `<section class="card card-pad"><h2 class="section-title">Écran de l’agent</h2><div class="browser"><div class="browser-top"><span class="browser-dots">● ● ●</span>${safe(host(item.url))}</div><img class="live-shot" id="live-shot" alt="Capture du navigateur de l’agent" src="/api/applications/${safe(item.id)}/capture?t=${captureStamp}" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'shot-empty',textContent:'Capture disponible dès que l’agent ouvre la page.'}))"></div><p class="footnote">Capture mise à jour toutes les quelques secondes pendant le travail de l’agent.</p></section>`;
+}
+function proofs(item) {
+  if (!item.captures?.length) return '';
+  return `<details class="answer-details"><summary>Captures conservées (${item.captures.length})</summary>${item.captures.map(c => `<h3>${safe(c.label)} · ${hhmm(c.at)}</h3><img class="proof" alt="${safe(c.label)}" src="/api/captures/${safe(c.name)}">`).join('')}</details>`;
+}
+
+function renderApplication(item) {
+  const head = `${back()}${flash ? `<div class="alert alert-info" role="status">${safe(flash)}</div>` : ''}<div class="layout-header"><div>${heading(host(item.url), title(item), item.offre ? `${item.offre.entreprise}${item.offre.lieu ? ' · ' + item.offre.lieu : ''}` : item.url)}</div>${pill(item)}</div>`;
+  if (['queued', 'running', 'sending'].includes(item.status)) {
+    return `${head}<div class="grid-2"><section class="card card-pad"><h2 class="section-title"><span class="spinner"></span> ${item.status === 'sending' ? 'Envoi en cours' : 'L’agent travaille'}</h2>${timeline(item)}</section>${liveScreen(item)}</div>`;
+  }
+  if (item.status === 'action') {
+    const a = item.action || {};
+    return `${head}<div class="grid-2"><section class="card card-pad"><div class="alert"><strong>L’agent a besoin de toi${a.type ? ` · ${safe(a.type)}` : ''}</strong>${safe(a.message)}</div>${a.question ? `<p class="lead" style="margin-bottom:16px">${safe(a.question)}</p>` : ''}<form id="answer-form"><div class="field"><label for="answer">Ta réponse à l’agent</label><textarea id="answer" name="text" required placeholder="Ex. : utilise la disponibilité « septembre 2027 »."></textarea><span class="field-help">Ne mets jamais de mot de passe ici : la gestion sécurisée des comptes arrive avec le ticket #18.</span></div><button class="btn btn-primary" type="submit">Envoyer la réponse et reprendre →</button></form></section><div class="stack">${liveScreen(item)}<section class="card card-pad"><h2 class="section-title">Journal</h2>${timeline(item)}</section></div></div>`;
+  }
+  if (item.status === 'review') {
+    const r = item.report || {};
+    return `${head}<div class="alert alert-info"><strong>Rien n’a été envoyé.</strong>${safe(r.resume || 'Le formulaire est rempli. Vérifie chaque valeur avant de valider.')}</div>
+    <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Ce qui serait envoyé</h2><table class="fields-table"><tbody>${(r.champs || []).map(c => `<tr><td>${safe(c.libelle)}</td><td>${safe(c.valeur)}</td></tr>`).join('')}</tbody></table>
+    ${r.questions_sans_reponse?.length ? `<div class="alert"><strong>Laissé vide</strong>${r.questions_sans_reponse.map(safe).join('<br>')}</div>` : ''}
+    <div class="fact-row"><span>Bouton d’envoi repéré</span><span>${safe(r.bouton_envoi)}</span></div><div class="fact-row"><span>Portail</span><span>${safe(host(item.url))}</span></div></section>
+    <section class="card card-pad"><h2 class="section-title">Formulaire rempli par l’agent</h2>${item.captures?.length ? `<img class="proof" alt="Formulaire rempli" src="/api/captures/${safe(item.captures[item.captures.length - 1].name)}">` : '<p class="muted tiny">Pas de capture.</p>'}</section></div>
+    <section class="card card-pad review-actions"><div class="button-row"><button class="btn btn-primary" data-action="approve">Valider et envoyer une seule fois →</button></div><p class="footnote">L’agent cliquera une seule fois sur « ${safe(r.bouton_envoi)} ». Sans confirmation claire du portail, le dossier passera en « envoi incertain », sans nouvelle tentative.</p></section>
+    <details class="answer-details"><summary>Journal de l’agent</summary>${timeline(item)}</details>`;
+  }
+  const res = item.result || {};
+  const icon = item.status === 'confirmed' ? ['confirm', '✓', 'Candidature confirmée.'] : item.status === 'uncertain' ? ['uncertain', '?', 'Envoi incertain.'] : ['uncertain', '!', item.status === 'failed' ? 'Candidature impossible.' : 'Travail interrompu.'];
+  return `${head}<div class="grid-2"><section class="card card-pad"><div class="result-icon ${icon[0]}">${icon[1]}</div><h2 class="section-title">${icon[2]}</h2>
+  ${item.status === 'confirmed' ? `<p class="lead">${safe(res.confirmation)}</p>${res.reference ? `<div class="metric-row"><div class="metric"><strong>${safe(res.reference)}</strong><span>Référence</span></div></div>` : ''}` : ''}
+  ${item.status === 'uncertain' ? `<div class="alert"><strong>Que faire ?</strong>Vérifie ta boîte mail et ton compte sur le portail avant toute nouvelle action. 3abd ne renverra jamais automatiquement.${res.note ? '<br>' + safe(res.note) : ''}</div>` : ''}
+  ${item.status === 'failed' ? `<p class="lead">${safe(res.raison)}</p>` : ''}
+  <div class="button-row">${['interrupted', 'failed'].includes(item.status) && !item.submitAttempted ? '<button class="btn btn-primary" data-action="relaunch">Relancer l’agent</button>' : ''}<button class="btn btn-outline" data-nav="new">Nouvelle candidature</button></div>${proofs(item)}</section>
+  <section class="card card-pad"><h2 class="section-title">Journal</h2>${timeline(item)}</section></div>`;
+}
+
+async function go(next, id) {
+  view = next; formError = '';
+  if (id) currentId = id;
+  try { await refreshList(); if (view === 'application') await refreshCurrent(); } catch {}
+  render(); window.scrollTo(0, 0);
+}
+
+document.addEventListener('click', async event => {
+  const nav = event.target.closest('[data-nav]');
+  if (nav) { flash = ''; return go(nav.dataset.nav); }
+  const open = event.target.closest('[data-open]');
+  if (open) { flash = ''; return go('application', open.dataset.open); }
+  const button = event.target.closest('[data-action]');
+  if (!button) return;
+  const action = button.dataset.action;
+  if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; return; }
+  if (action === 'approve' || action === 'relaunch') {
+    button.disabled = true;
+    try {
+      current = await api(`/api/applications/${currentId}/${action}`, { method: 'POST', body: action === 'approve' ? { reportHash: current.reportHash } : {} });
+      flash = '';
+    } catch (error) { flash = error.message; }
+    await go('application');
+  }
+});
+
+document.addEventListener('submit', async event => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.target));
+  const button = event.target.querySelector('button[type=submit]');
+  if (button) button.disabled = true;
+  try {
+    if (event.target.id === 'login-form') {
+      const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+      if (!response.ok) { formError = 'Mot de passe incorrect.'; render(); return; }
+      loginNeeded = false; formError = ''; await boot(); return go('new');
+    }
+    if (event.target.id === 'offer-form') {
+      const created = await api('/api/applications', { method: 'POST', body: { url: data.url } });
+      flash = created.existed ? 'Cette offre a déjà un dossier : 3abd le rouvre au lieu d’en créer un second.' : '';
+      return go('application', created.id);
+    }
+    if (event.target.id === 'answer-form') {
+      await api(`/api/applications/${currentId}/answer`, { method: 'POST', body: { text: data.text } });
+      return go('application');
+    }
+  } catch (error) {
+    if (error.message === 'login') return;
+    formError = error.message; flash = event.target.id === 'answer-form' ? error.message : flash; render();
+  } finally { if (button) button.disabled = false; }
+});
+
+function connectStream() {
+  const source = new EventSource('/api/stream');
+  let pending = null;
+  source.onmessage = async message => {
+    const { id, kind } = JSON.parse(message.data);
+    if (kind === 'capture') {
+      if (view === 'application' && id === currentId) { captureStamp = Date.now(); const img = document.getElementById('live-shot'); if (img) img.src = `/api/applications/${id}/capture?t=${captureStamp}`; }
+      return;
+    }
+    clearTimeout(pending);
+    pending = setTimeout(async () => {
+      const typing = document.activeElement && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName);
+      try { await refreshList(); if (view === 'application' && id === currentId) await refreshCurrent(); } catch { return; }
+      if (!typing) render(); else { const badge = document.getElementById('review-count'); if (badge) { const c = list.filter(i => ['review', 'action'].includes(i.status)).length; badge.textContent = c; badge.hidden = !c; } }
+    }, 250);
+  };
+}
+
+let booted = false;
+async function boot() {
+  if (booted) return;
+  booted = true;
+  await refreshHealth(); setInterval(refreshHealth, 30000);
+  connectStream();
+}
+
+(async function start() {
+  try { await api('/api/session'); } catch { return; } // l'écran de connexion appellera boot()
+  await boot();
+  await go('new');
+})();

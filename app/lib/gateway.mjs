@@ -1,0 +1,80 @@
+// Client du Gateway OpenClaw : tours d'agent via /v1/responses (SSE) et captures via /tools/invoke.
+// Le jeton vient de l'environnement (référence de variable Railway) et n'est jamais journalisé.
+
+export function createGateway({ url, token, fetchImpl = fetch }) {
+  const base = String(url || '').replace(/\/$/, '');
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+
+  async function health() {
+    if (!base || !token) return { ok: false, reason: 'Gateway non configuré (OPENCLAW_GATEWAY_URL ou jeton manquant).' };
+    try {
+      const response = await fetchImpl(`${base}/v1/models`, { headers, signal: AbortSignal.timeout(8000) });
+      if (response.status === 401) return { ok: false, reason: 'Jeton refusé par le Gateway.' };
+      if (response.status === 404) return { ok: false, reason: "L'API /v1/responses n'est pas activée sur le Gateway." };
+      return response.ok ? { ok: true } : { ok: false, reason: `Gateway : HTTP ${response.status}` };
+    } catch (error) {
+      return { ok: false, reason: `Gateway injoignable (${error.name === 'TimeoutError' ? 'délai dépassé' : error.message}).` };
+    }
+  }
+
+  // Lance un tour d'agent. onText reçoit le texte au fil de l'eau.
+  // Retourne { responseId, text, calls: [{ name, callId, args }] }.
+  async function runTurn({ user, instructions, input, previousResponseId, tools, onText, signal }) {
+    const body = { model: 'openclaw', stream: true, user, instructions, tools, input };
+    if (previousResponseId) body.previous_response_id = previousResponseId;
+    const response = await fetchImpl(`${base}/v1/responses`, { method: 'POST', headers, body: JSON.stringify(body), signal });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`Gateway HTTP ${response.status} ${detail.slice(0, 300)}`);
+    }
+    const result = { responseId: null, text: '', calls: [] };
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for await (const chunk of response.body) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let index;
+      while ((index = buffer.indexOf('\n\n')) >= 0) {
+        const block = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        const dataLine = block.split('\n').find(line => line.startsWith('data: '));
+        if (!dataLine) continue;
+        const data = dataLine.slice(6);
+        if (data === '[DONE]') continue;
+        let event;
+        try { event = JSON.parse(data); } catch { continue; }
+        if (event.response?.id) result.responseId = event.response.id;
+        if (event.type === 'response.output_text.delta' && event.delta) {
+          result.text += event.delta;
+          onText?.(event.delta);
+        }
+        if (event.type === 'response.output_item.done' && event.item?.type === 'function_call') {
+          let args = {};
+          try { args = JSON.parse(event.item.arguments || '{}'); } catch { args = { brut: event.item.arguments }; }
+          result.calls.push({ name: event.item.name, callId: event.item.call_id, args });
+        }
+        if (event.type === 'response.failed' || event.type === 'error') {
+          throw new Error(`Agent en échec : ${JSON.stringify(event.response?.error || event.error || event).slice(0, 300)}`);
+        }
+      }
+    }
+    return result;
+  }
+
+  // Capture du navigateur de l'agent (PNG en base64), ou null.
+  async function screenshot() {
+    try {
+      const response = await fetchImpl(`${base}/tools/invoke`, {
+        method: 'POST', headers, signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({ tool: 'browser', args: { action: 'screenshot', profile: 'openclaw' } }),
+      });
+      if (!response.ok) return null;
+      const json = await response.json();
+      const image = json?.result?.content?.find(part => part.type === 'image' && part.data);
+      return image ? { data: image.data, mimeType: image.mimeType || 'image/png', url: json.result?.details?.url || null } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  return { health, runTurn, screenshot };
+}

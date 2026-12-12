@@ -1,0 +1,142 @@
+// Serveur du dashboard 3abd : API, interface et lien avec l'agent OpenClaw.
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { readFileSync, existsSync } from 'node:fs';
+import { join, dirname, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
+import { createStore } from './lib/store.mjs';
+import { createGateway } from './lib/gateway.mjs';
+import { createOrchestrator } from './lib/orchestrator.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const env = process.env;
+const port = Number(env.PORT || 4180);
+const dataDir = env.DATA_DIR || join(here, '..', '.data');
+const password = env.DASHBOARD_PASSWORD || '';
+const sessionSecret = env.SESSION_SECRET || randomBytes(32).toString('hex');
+const profilePath = env.PROFILE_PATH || join(here, 'config', 'profil-fictif.json');
+
+const store = createStore(dataDir);
+const gateway = createGateway({ url: env.OPENCLAW_GATEWAY_URL, token: env.OPENCLAW_GATEWAY_TOKEN });
+const profile = JSON.parse(readFileSync(profilePath, 'utf8'));
+const orchestrator = createOrchestrator({ store, gateway, profile, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 4000) });
+
+const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
+const security = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'cache-control': 'no-store' };
+
+function sign(value) { return createHmac('sha256', sessionSecret).update(value).digest('hex'); }
+function sessionCookie() { const value = `ok.${Date.now()}`; return `${value}.${sign(value)}`; }
+function authenticated(request) {
+  if (!password) return true; // mode local sans mot de passe
+  const cookie = (request.headers.cookie || '').split(';').map(c => c.trim()).find(c => c.startsWith('session3abd='));
+  if (!cookie) return false;
+  const raw = decodeURIComponent(cookie.slice('session3abd='.length));
+  const at = raw.lastIndexOf('.');
+  const value = raw.slice(0, at); const mac = raw.slice(at + 1);
+  const expected = sign(value);
+  if (mac.length !== expected.length || !timingSafeEqual(Buffer.from(mac), Buffer.from(expected))) return false;
+  const issued = Number(value.split('.')[1]);
+  return Date.now() - issued < 1000 * 60 * 60 * 24 * 14;
+}
+function send(response, status, body, headers = {}) {
+  const json = typeof body !== 'string' && !Buffer.isBuffer(body);
+  response.writeHead(status, { ...security, 'content-type': json ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8', ...headers });
+  response.end(json ? JSON.stringify(body) : body);
+}
+async function readJson(request) {
+  let raw = '';
+  for await (const chunk of request) { raw += chunk; if (raw.length > 100_000) throw new Error('Requête trop grande'); }
+  return raw ? JSON.parse(raw) : {};
+}
+function publicView(item, full = false) {
+  const view = {
+    id: item.id, url: item.url, status: item.status, offre: item.offre, createdAt: item.createdAt, updatedAt: item.updatedAt,
+    action: item.action, result: item.result, submitAttempted: item.submitAttempted,
+  };
+  if (full) Object.assign(view, { events: item.events, report: item.report, reportHash: item.reportHash, captures: item.captures, approval: item.approval });
+  return view;
+}
+
+const server = http.createServer(async (request, response) => {
+  const url = new URL(request.url, 'http://localhost');
+  const path = url.pathname;
+  try {
+    if (path === '/healthz') return send(response, 200, 'ok');
+    if (path === '/login' && request.method === 'POST') {
+      const body = await readJson(request);
+      const given = Buffer.from(String(body.password || ''));
+      const wanted = Buffer.from(password);
+      if (!password || (given.length === wanted.length && timingSafeEqual(given, wanted))) {
+        return send(response, 200, { ok: true }, { 'set-cookie': `session3abd=${encodeURIComponent(sessionCookie())}; Path=/; HttpOnly; SameSite=Strict; Max-Age=1209600${env.NODE_ENV === 'production' ? '; Secure' : ''}` });
+      }
+      return send(response, 401, { error: 'Mot de passe incorrect.' });
+    }
+    if (path.startsWith('/api/') && !authenticated(request)) return send(response, 401, { error: 'Connexion requise.' });
+
+    if (path === '/api/session') return send(response, 200, { ok: true, passwordRequired: Boolean(password) });
+    if (path === '/api/health') return send(response, 200, { gateway: await gateway.health(), busy: orchestrator.isBusy(), queue: orchestrator.queueLength() });
+    if (path === '/api/stream') {
+      response.writeHead(200, { ...security, 'content-type': 'text/event-stream', connection: 'keep-alive' });
+      response.write('retry: 3000\n\n');
+      const unsubscribe = orchestrator.subscribe((id, kind = 'update') => response.write(`data: ${JSON.stringify({ id, kind })}\n\n`));
+      const ping = setInterval(() => response.write(': ping\n\n'), 20000);
+      request.on('close', () => { clearInterval(ping); unsubscribe(); });
+      return;
+    }
+    if (path === '/api/applications' && request.method === 'GET') {
+      return send(response, 200, [...store.all()].reverse().map(item => publicView(item)));
+    }
+    if (path === '/api/applications' && request.method === 'POST') {
+      const { url: offerUrl } = await readJson(request);
+      try { const parsed = new URL(String(offerUrl || '')); if (!/^https?:$/.test(parsed.protocol)) throw new Error(); }
+      catch { return send(response, 400, { error: 'Entre un lien http ou https valide.' }); }
+      const { item, existed } = orchestrator.create(String(offerUrl));
+      return send(response, existed ? 200 : 201, { ...publicView(item, true), existed });
+    }
+    const match = path.match(/^\/api\/applications\/([\w-]+)(?:\/(answer|approve|relaunch|capture))?$/);
+    if (match) {
+      const [, id, verb] = match;
+      const item = store.get(id);
+      if (!item) return send(response, 404, { error: 'Dossier introuvable.' });
+      if (!verb && request.method === 'GET') return send(response, 200, publicView(item, true));
+      if (verb === 'capture') {
+        const shot = orchestrator.capture(id);
+        if (!shot) return send(response, 404, { error: 'Aucune capture pour le moment.' });
+        return send(response, 200, Buffer.from(shot.data, 'base64'), { 'content-type': shot.mimeType });
+      }
+      if (request.method !== 'POST') return send(response, 405, { error: 'Méthode non autorisée.' });
+      const body = await readJson(request);
+      const outcome = verb === 'answer' ? orchestrator.answer(id, body.text)
+        : verb === 'approve' ? orchestrator.approve(id, body.reportHash)
+        : orchestrator.relaunch(id);
+      if (outcome.error) return send(response, 409, { error: outcome.error });
+      return send(response, 200, publicView(outcome.item, true));
+    }
+    const captureMatch = path.match(/^\/api\/captures\/([\w.-]+\.png)$/);
+    if (captureMatch) {
+      const file = store.capturePath(captureMatch[1]);
+      if (!existsSync(file)) return send(response, 404, { error: 'Capture introuvable.' });
+      return send(response, 200, await readFile(file), { 'content-type': 'image/png' });
+    }
+    if (request.method === 'GET' && !path.startsWith('/api/')) {
+      const file = path === '/' || !extname(path) ? 'index.html' : path.slice(1);
+      if (!/^[\w.-]+$/.test(file)) return send(response, 404, 'Page introuvable');
+      try {
+        return send(response, 200, await readFile(join(here, 'public', file)), { 'content-type': types[extname(file)] || 'application/octet-stream' });
+      } catch { return send(response, 404, 'Page introuvable'); }
+    }
+    return send(response, 404, { error: 'Introuvable.' });
+  } catch (error) {
+    console.error('[3abd]', error.message);
+    return send(response, 500, { error: 'Erreur interne.' });
+  }
+});
+
+// '::' couvre IPv4 et IPv6 (le réseau privé Railway est en IPv6) ; repli sur IPv4 si IPv6 est absent.
+server.on('listening', () => console.log(`3abd dashboard : ${server.address().address} port ${port}, données ${dataDir}, gateway ${env.OPENCLAW_GATEWAY_URL ? 'configuré' : 'non configuré'}`));
+server.once('error', error => {
+  if (error.code !== 'EAFNOSUPPORT') throw error;
+  server.listen(port, '0.0.0.0');
+});
+server.listen(port, '::');

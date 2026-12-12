@@ -1,0 +1,56 @@
+// Faux Gateway OpenClaw pour les tests : reproduit /v1/models, /v1/responses (SSE) et /tools/invoke.
+// Scénario selon le lien d'offre : « compte » → action requise d'abord ; « incertain » → pas de confirmation.
+import http from 'node:http';
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNgYGD4z8DAwMDAwMAAAAQAAf9n2m8AAAAASUVORK5CYII=';
+
+export function startFakeGateway({ port = 0, token = 'test-token', delayMs = 30 } = {}) {
+  const sessions = new Map(); // responseId -> { url }
+  const stats = { submits: 0, turns: 0 };
+  let n = 0;
+  const server = http.createServer(async (req, res) => {
+    if (req.headers.authorization !== `Bearer ${token}`) { res.writeHead(401); return res.end(); }
+    let raw = ''; for await (const c of req) raw += c;
+    const body = raw ? JSON.parse(raw) : {};
+    if (req.url === '/v1/models') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[{"id":"openclaw"}]}'); }
+    if (req.url === '/tools/invoke') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, result: { content: [{ type: 'image', data: PNG, mimeType: 'image/png' }], details: { url: 'https://portail.test/form' } } }));
+    }
+    if (req.url !== '/v1/responses') { res.writeHead(404); return res.end(); }
+    stats.turns++;
+    const id = `resp_${++n}`;
+    let url = '';
+    if (typeof body.input === 'string') url = (body.input.match(/Offre : (\S+)/) || [])[1] || '';
+    else url = sessions.get(body.previous_response_id)?.url || '';
+    sessions.set(id, { url });
+    const output = Array.isArray(body.input) ? body.input.find(i => i.type === 'function_call_output')?.output || '' : '';
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    const emit = async ev => { res.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`); await new Promise(r => setTimeout(r, delayMs)); };
+    const text = async t => emit({ type: 'response.output_text.delta', delta: t });
+    const call = async (name, args) => emit({ type: 'response.output_item.done', item: { type: 'function_call', name, call_id: `call_${n}`, arguments: JSON.stringify(args) } });
+    await emit({ type: 'response.created', response: { id, status: 'in_progress' } });
+    const report = { offre: { intitule: 'Assistant marketing', entreprise: 'Nova Conseil', lieu: 'Paris' }, champs: [{ libelle: 'Nom', valeur: 'Camille Durand' }, { libelle: 'E-mail', valeur: 'camille.test@example.com' }], questions_sans_reponse: [], bouton_envoi: 'Envoyer ma candidature', resume: 'Formulaire rempli, arrêt avant envoi.' };
+    if (/AUTORISATION D'ENVOI/.test(output)) {
+      stats.submits++;
+      await text('→ Je clique une seule fois sur « Envoyer ma candidature »\n');
+      await call('envoi_effectue', /incertain/.test(url) ? { statut: 'incertain', confirmation: '' } : { statut: 'confirme', confirmation: 'Merci, votre candidature a bien été reçue.', reference: 'NC-2027-001' });
+    } else if (/Réponse de l'étudiant/.test(output)) {
+      await text('→ Je reprends avec ta réponse\n→ Je termine le formulaire\n');
+      await call('dossier_pret', report);
+    } else {
+      await text("→ J'ouvre l'offre\n→ Je lis l'intitulé et l'entreprise\n");
+      await text('→ Je remplis le champ Nom\n');
+      if (/compte/.test(url)) await call('action_requise', { type: 'question', message: 'Le portail demande une date de disponibilité absente du profil.', question: 'Quelle date de disponibilité indiquer ?' });
+      else await call('dossier_pret', report);
+    }
+    await emit({ type: 'response.completed', response: { id, status: 'completed' } });
+    res.end('data: [DONE]\n\n');
+  });
+  return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({ server, url: `http://127.0.0.1:${server.address().port}`, token, stats })));
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const g = await startFakeGateway({ port: Number(process.env.PORT || 18990), delayMs: Number(process.env.DELAY || 400) });
+  console.log('faux gateway', g.url);
+}
