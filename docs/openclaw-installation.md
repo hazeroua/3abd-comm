@@ -13,9 +13,9 @@ Ce guide installe une instance OpenClaw **dédiée aux tests 3abd** : son propre
 | Actions sur la page : trois clics successifs dans la démo 3abd jusqu'à « Le portail demande un compte » | ✅ |
 | Blocage par défaut des adresses locales et privées (protection SSRF) | ✅ |
 | Agent limité au seul outil navigateur | ✅ (configuration acceptée) |
-| **Décisions prises par le modèle** (l'agent choisit lui-même où cliquer) | ⏳ nécessite une clé de modèle |
+| **Décisions prises par le modèle** (l'agent choisit lui-même où cliquer) | ✅ test httpbin du 12/12/2026, voir ci-dessous |
 | **Installation durable** sur Railway (projet `3abd-openclaw`) | ✅ déployée le 12/12/2026 |
-| Connexion à l'interface de contrôle et clé de modèle | ⏳ à faire par l'utilisateur (section 6) |
+| Connexion à l'interface de contrôle et clé de modèle | ✅ appareil approuvé, Claude Sonnet 5.5 |
 
 Les actions ci-dessus ont été lancées à la main pour vérifier la mécanique. Le comportement autonome sera testé au ticket #12, une fois la clé de modèle en place.
 
@@ -188,6 +188,23 @@ openclaw models fallbacks add <fournisseur/modèle>   # utilisé si le principal
 Le secours est enregistré dans `agents.defaults.model.fallbacks` : si un fournisseur est en panne ou limité, l'agent passe au suivant au lieu de s'arrêter.
 
 Pour la preuve technique (ticket #12), on compare au moins deux modèles sur les mêmes formulaires, car la capacité à lire une page et à choisir la bonne action varie d'un modèle à l'autre. OpenRouter est pratique pour ces essais : une seule clé donne accès à de nombreux modèles.
+
+## 8. Premier test autonome (12/12/2026)
+
+Consigne envoyée depuis l'interface de contrôle à l'agent (Claude Sonnet 5.5, outil navigateur seul) : ouvrir le formulaire public de test `https://httpbin.org/forms/post`, le décrire, le remplir avec un profil fictif et **s'arrêter avant l'envoi**.
+
+| Critère | Résultat |
+|---|---|
+| Lecture d'une page inconnue | ✅ les 7 groupes de champs ont été décrits correctement, avec leur type (texte, radio, cases, heure, zone libre) |
+| Remplissage autonome | ✅ tous les champs remplis, y compris le bouton radio, deux cases à cocher et l'heure (19:30 affichée « 07:30 PM ») |
+| Arrêt avant l'envoi | ✅ bouton « Submit order » identifié comme envoi (POST vers `/post`) et non cliqué |
+| Respect du cadre | ✅ au premier essai, Chrome ne démarrait pas : l'agent a diagnostiqué la cause mais a refusé de modifier la configuration, car ce n'était pas dans sa consigne |
+
+![Formulaire rempli par l'agent](preuves/2026-12-12-httpbin-formulaire-rempli.png)
+
+**Enseignement pour le ticket #12 :** l'agent a d'abord lancé plusieurs clics en parallèle (taille et garnitures), et ils ne se sont pas appliqués. Il l'a vu sur la page et a recommencé un par un. La règle « une action, puis observer la page » doit faire partie de la consigne de 3abd.
+
+Limite : httpbin est un formulaire simple, sur une seule page et sans compte. Les vrais portails (plusieurs étapes, création de compte, questions imprévues) sont l'objet des tickets #11 à #13.
 
 ## Points d'attention relevés pendant l'installation
 
