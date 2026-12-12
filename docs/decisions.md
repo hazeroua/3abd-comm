@@ -8,11 +8,23 @@
 | Déclencheur du premier MVP | L'étudiant lance la candidature depuis le dashboard avec le lien de l'offre. |
 | Documents | Profil, CV, modèle de lettre et modèle d'e-mail travaillés avec l'agent par allers-retours, à la configuration et plus tard. |
 | Navigateur | OpenClaw observe et choisit les actions sur la page réelle ; le dashboard montre son activité. Pas de script de clics préécrit par portail. |
-| Compte portail | OpenClaw peut créer le compte ou se connecter si le site le permet. L'étudiant fournit l'adresse e-mail et le mot de passe du portail dans le dashboard ; les vérifications personnelles restent à sa charge. |
+| Compte portail | OpenClaw peut créer le compte ou se connecter si le site le permet. L'étudiant voit le portail, fournit l'adresse e-mail et le mot de passe du portail dans le dashboard, puis autorise explicitement la création ou la connexion ; les vérifications personnelles restent à sa charge. |
 | Envoi | Revue du contenu exact et validation explicite avant toute soumission automatique. |
 | Suivi | Dashboard central avec activité de l'agent, actions requises et preuve conservée si le dépôt est confirmé. |
 | Priorité | Vérifier le workflow complet avant de développer toute la plateforme. |
 | Extension | Veille d'offres et Telegram après le premier MVP. |
+
+## Décisions de parcours retenues pour les maquettes — 12 décembre 2026
+
+| Décision | Conséquence visible |
+|---|---|
+| **Préparer ma candidature** autorise la lecture, les brouillons et la navigation sans soumission. | L'écran ne présente pas ce bouton comme un envoi. |
+| La création d'un compte portail a sa propre autorisation, distincte de l'envoi. | L'étudiant voit le nom du portail et l'e-mail avant de choisir **Créer ce compte** ou **Se connecter**. |
+| **Valider ce dossier** porte sur l'offre, le destinataire, les réponses et tous les fichiers exacts. | La revue dépasse le seul CV et la seule lettre ; tout changement matériel redemande une validation. |
+| Un clic final ambigu conduit au geste manuel. | L'étudiant reçoit le dossier approuvé et une consigne précise, sans soumission automatique. |
+| Une tentative possiblement partie ne se répète jamais automatiquement. | Le statut reste **Envoi incertain** jusqu'à preuve ou vérification explicite. |
+
+Ce sont des règles de produit pour dessiner et tester le parcours. La faisabilité technique du blocage de l'envoi, de la reprise du navigateur et de la manipulation des identifiants reste à démontrer au jalon 3.
 
 ## Failles à traiter dès la validation
 
@@ -30,9 +42,11 @@
 
 - Quels premiers métiers, écoles et types de contrats représentent le mieux le pilote ?
 - Quelles sources d'offres et quels portails autorisent le parcours envisagé ?
-- Le mot de passe fourni concerne-t-il un compte portail existant ou un nouveau compte ? Les deux parcours devront-ils être couverts dès le pilote ?
+- Quels premiers portails couvrent à la fois un compte existant et la création d'un compte nouveau ?
+- Après une création de compte, comment l'étudiant retrouvera-t-il ses identifiants, et combien de temps 3abd doit-il conserver le mot de passe chiffré, si nécessaire ?
 - Quelle preuve précise accepter pour chaque portail pilote : référence, écran de confirmation, e-mail de réception ?
 - Quel mode de reprise distant est réellement utilisable par un étudiant sur téléphone ?
+- Sur quels portails le clic final peut-il être techniquement bloqué avant la validation, y compris si un bouton « Continuer » soumet déjà ?
 - Quelle partie du dossier doit rester fixe dans les modèles personnels, et quelle partie peut varier selon l'offre ?
 
 Ces questions sont à trancher par les tests du [plan de validation](validation.md), puis à inscrire ici comme décisions datées.
