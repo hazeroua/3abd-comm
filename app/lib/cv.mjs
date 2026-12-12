@@ -117,17 +117,20 @@ export function checkSources(cv, factCount) {
 }
 
 // Mise en page fixe d'une page : le rendu ne dépend pas du modèle.
-export function renderCvPdf(cv, lang = 'fr') {
+export function renderCvPdf(cv, lang = 'fr', photo = null) {
   const L = lang === 'en' ? { exp: 'Experience', edu: 'Education', skills: 'Skills', langs: 'Languages' } : { exp: 'Expériences', edu: 'Formation', skills: 'Compétences', langs: 'Langues' };
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margins: { top: 46, bottom: 40, left: 52, right: 52 }, info: { Title: `CV ${cv.nom || ''}`.trim(), Creator: '3abd' } });
     const chunks = [];
     doc.on('data', chunk => chunks.push(chunk)); doc.on('end', () => resolve(Buffer.concat(chunks))); doc.on('error', reject);
     const green = '#1f5a52'; const grey = '#5d6f69'; const width = doc.page.width - 104;
-    doc.font('Helvetica-Bold').fontSize(22).fillColor('#16302f').text(cv.nom || '', { width });
-    doc.font('Helvetica').fontSize(12).fillColor(green).text(cv.titre || '', { width });
+    const headWidth = photo ? width - 104 : width;
+    if (photo) doc.image(photo, 52 + width - 88, 46, { fit: [88, 88], align: 'center', valign: 'center' });
+    doc.font('Helvetica-Bold').fontSize(22).fillColor('#16302f').text(cv.nom || '', { width: headWidth });
+    doc.font('Helvetica').fontSize(12).fillColor(green).text(cv.titre || '', { width: headWidth });
     const contact = [cv.contact?.email, cv.contact?.telephone, cv.contact?.ville].filter(Boolean).join('   ·   ');
-    if (contact) doc.moveDown(0.2).fontSize(9.5).fillColor(grey).text(contact, { width });
+    if (contact) doc.moveDown(0.2).fontSize(9.5).fillColor(grey).text(contact, { width: headWidth });
+    if (photo) doc.y = Math.max(doc.y, 145);
     if (cv.profil) doc.moveDown(0.7).font('Helvetica').fontSize(10).fillColor('#22302d').text(cv.profil, { width, lineGap: 1.5 });
     const section = title => {
       doc.moveDown(0.9).font('Helvetica-Bold').fontSize(10.5).fillColor(green).text(title.toUpperCase(), { width, characterSpacing: 1 });

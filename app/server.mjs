@@ -12,6 +12,7 @@ import { createOrchestrator } from './lib/orchestrator.mjs';
 import { createLlm } from './lib/llm.mjs';
 import { createCvService } from './lib/cv.mjs';
 import { createBrowserFiles } from './lib/browser-files.mjs';
+import { createPhotoService } from './lib/photo.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -29,7 +30,8 @@ const profile = JSON.parse(readFileSync(profilePath, 'utf8'));
 const llm = createLlm({ apiKey: env.ANTHROPIC_API_KEY, model: env.CV_MODEL || 'claude-sonnet-5-5', baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com' });
 const cvService = llm.enabled ? createCvService({ llm }) : null;
 const browserFiles = createBrowserFiles({ filesUrl: env.BROWSER_FILES_URL, token: env.BROWSER_FILES_TOKEN, cdpUrl: env.BROWSER_CDP_URL });
-const orchestrator = createOrchestrator({ store, gateway, profile, cvService, browserFiles, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !vncUrl });
+const photoService = createPhotoService(dataDir);
+const orchestrator = createOrchestrator({ store, gateway, profile, cvService, browserFiles, photoService, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !vncUrl });
 
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const security = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'cache-control': 'no-store' };
@@ -87,7 +89,7 @@ async function proxyVnc(request, response, upstreamPath) {
 }
 
 function cvView(cv) {
-  return { id: cv.id, nom: cv.nom, origine: cv.origine, ajouteLe: cv.ajouteLe, taille: cv.taille, fiche: cv.fiche ? { ...cv.fiche, identite: undefined } : null, ficheValidee: cv.ficheValidee };
+  return { id: cv.id, nom: cv.nom, origine: cv.origine, ajouteLe: cv.ajouteLe, taille: cv.taille, fiche: cv.fiche ? { ...cv.fiche, identite: undefined } : null, ficheValidee: cv.ficheValidee, diagnostic: cv.diagnostic || null, avecPhoto: Boolean(cv.avecPhoto) };
 }
 
 const server = http.createServer(async (request, response) => {
@@ -107,6 +109,20 @@ const server = http.createServer(async (request, response) => {
     if (path.startsWith('/api/') && !authenticated(request)) return send(response, 401, { error: 'Connexion requise.' });
 
     if (path === '/api/session') return send(response, 200, { ok: true, passwordRequired: Boolean(password), vnc: Boolean(vncUrl), cv: Boolean(cvService), depotAuto: browserFiles.enabled });
+    if (path === '/api/photo' && request.method === 'GET') return send(response, 200, photoService.state());
+    if (path === '/api/photo' && request.method === 'POST') {
+      const body = await readJson(request, 8_000_000);
+      try {
+        const state = body.action === 'delete' ? photoService.remove()
+          : body.action === 'remove_background' ? await photoService.removeBackground()
+          : await photoService.upload(Buffer.from(String(body.data || ''), 'base64'));
+        return send(response, 200, state);
+      } catch (error) { return send(response, 400, { error: error.message }); }
+    }
+    if (path === '/api/photo/original' || path === '/api/photo/processed') {
+      const image = photoService.read(path.endsWith('processed') ? 'processed' : 'original');
+      return image ? send(response, 200, image, { 'content-type': 'image/png' }) : send(response, 404, { error: 'Photo introuvable.' });
+    }
     if (path === '/api/cvs' && request.method === 'GET') return send(response, 200, store.cvs().map(cvView));
     if (path === '/api/cvs' && request.method === 'POST') {
       const body = await readJson(request, 8_000_000);
@@ -128,7 +144,8 @@ const server = http.createServer(async (request, response) => {
       if (body.nom) cv.nom = String(body.nom).slice(0, 80);
       if (body.fiche && typeof body.fiche === 'object') {
         const f = body.fiche; const lines = v => (Array.isArray(v) ? v : String(v || '').split(/[\n,]/)).map(x => String(x).trim()).filter(Boolean).slice(0, 60);
-        cv.fiche = { ...(cv.fiche || {}), titre: String(f.titre ?? cv.fiche?.titre ?? ''), resume: String(f.resume ?? cv.fiche?.resume ?? ''), postes_vises: lines(f.postes_vises ?? cv.fiche?.postes_vises), competences: lines(f.competences ?? cv.fiche?.competences), langue: ['fr', 'en', 'autre'].includes(f.langue) ? f.langue : (cv.fiche?.langue || 'fr') };
+        const facts = v => (Array.isArray(v) ? v : String(v || '').split('\n')).map(x => String(x).trim()).filter(Boolean).slice(0, 100);
+        cv.fiche = { ...(cv.fiche || {}), titre: String(f.titre ?? cv.fiche?.titre ?? ''), resume: String(f.resume ?? cv.fiche?.resume ?? ''), postes_vises: lines(f.postes_vises ?? cv.fiche?.postes_vises), competences: lines(f.competences ?? cv.fiche?.competences), faits: facts(f.faits ?? cv.fiche?.faits), langue: ['fr', 'en', 'autre'].includes(f.langue) ? f.langue : (cv.fiche?.langue || 'fr') };
         cv.ficheValidee = true;
       }
       store.save(); orchestrator.notifyAll();

@@ -17,7 +17,8 @@ before(async () => {
   vnc.on('upgrade', (req, socket) => { upgrades++; socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'); socket.end(); });
   await new Promise(r => vnc.listen(0, '127.0.0.1', r));
   server = spawn(process.execPath, ['server.mjs'], { cwd: appDir, stdio: 'ignore', env: { ...process.env, PORT: String(PORT), DATA_DIR: mkdtempSync(join(tmpdir(), '3abd-vnc-')), DASHBOARD_PASSWORD: 'motdepasse', BROWSER_VNC_URL: `http://127.0.0.1:${vnc.address().port}`, OPENCLAW_GATEWAY_URL: 'http://127.0.0.1:1', OPENCLAW_GATEWAY_TOKEN: 'x' } });
-  await new Promise(r => setTimeout(r, 700));
+  for (let i = 0; i < 50; i++) { try { const r = await fetch(base + '/healthz'); if (r.ok) return; } catch {} await new Promise(r => setTimeout(r, 100)); }
+  throw new Error('Le serveur VNC de test ne démarre pas.');
 });
 after(() => { server.kill(); vnc.close(); });
 
@@ -30,6 +31,7 @@ function upgrade(cookie) {
 
 test('bureau distant : rien sans connexion, tout avec', async () => {
   assert.equal((await fetch(`${base}/vnc/vnc_lite.html`)).status, 401);
+  assert.equal((await fetch(`${base}/api/photo/original`)).status, 401, 'la photo est protégée par la connexion');
   assert.match(await upgrade(), /401/);
   assert.equal(upgrades, 0, 'aucun flux VNC ouvert sans connexion');
   const login = await fetch(`${base}/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"password":"motdepasse"}' });

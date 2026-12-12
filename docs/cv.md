@@ -1,5 +1,13 @@
 # Rubrique « Mes CV » : bibliothèque, choix par offre et CV à revoir
 
+## Lisibilité et photo (mise en œuvre)
+
+À l'import, 3abd extrait le texte du PDF et affiche un diagnostic prudent : texte sélectionnable, e-mail et rubriques repérés, ordre de lecture suspect. Il ne prédit pas le taux de rejet par un ATS et n'affiche aucun pourcentage de chances. Un CV signalé reste utilisable tel quel. Pour générer une version adaptée, l'étudiant doit d'abord contrôler et confirmer les faits de sa fiche ; les faits non confirmés ne sont pas transmis à la génération.
+
+Dans « Mes CV », l'étudiant peut fournir séparément une photo facultative. 3abd enregistre une copie PNG sans métadonnées EXIF et propose un retrait local de l'arrière-plan avec U²-Net. L'original et la version détourée restent visibles. Pour chaque génération, l'étudiant choisit avec ou sans photo, et quelle version utiliser. Le modèle de texte ne reçoit pas la photo : le générateur PDF l'insère dans la mise en page de 3abd. Une nouvelle version ne prétend pas conserver le design du CV importé ; le PDF final est montré avant tout usage.
+
+Les CV déjà créés gardent leurs octets exacts même si la photo du profil est ensuite supprimée. Le retrait du fond n'altère pas les traits du visage ; la qualité du détourage doit être vérifiée dans l'aperçu.
+
 L'étudiant garde la main sur ses CV. L'IA ne les réécrit pas par défaut : elle **choisit** le meilleur CV de sa bibliothèque pour chaque offre, **dit s'il convient**, et seulement s'il ne convient pas, **explique pourquoi** et propose une nouvelle version, que l'étudiant peut aussi faire ailleurs.
 
 ## 1. La bibliothèque de CV

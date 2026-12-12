@@ -20,6 +20,8 @@ details.answer-details{border:1px solid #e6ebe4;border-radius:10px;padding:13px 
 .vnc-frame-full{flex:1;width:100%;border:0;background:#0f1d21}
 @media(max-width:700px){.vnc-release input{min-width:0;flex:1}}
 .reasons{margin:12px 0;padding-left:18px;font-size:13px;line-height:1.6;color:#3b4f4a}.pdf-frame{width:100%;height:420px;border:1px solid #e3e9e3;border-radius:10px;background:#fff}.cv-card .fact-row span:last-child{max-width:65%}
+.photo-card{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-bottom:22px}.photo-previews{display:flex;gap:14px;flex-wrap:wrap}.photo-previews figure{margin:0;text-align:center;color:#71847b;font-size:11px}.photo-previews img{width:110px;height:110px;object-fit:contain;background:repeating-conic-gradient(#edf1ed 0 25%,#fff 0 50%) 0 0/16px 16px;border:1px solid #dfe7df;border-radius:11px}.photo-previews figcaption{margin-top:5px}.photo-choice{display:flex;align-items:center;gap:9px;font-weight:700}.photo-choice input{width:auto}.cv-diagnostic{margin:15px 0;padding:13px 15px;border-radius:10px;background:#fff5e9;color:#6b563d;font-size:12px;line-height:1.5}.cv-diagnostic-ok{background:#eaf4ed;color:#315d46}.cv-diagnostic strong{display:block;margin-bottom:4px}.cv-diagnostic ul{margin:5px 0 8px;padding-left:18px}.cv-diagnostic p{margin:5px 0 0}
+@media(max-width:700px){.photo-card{grid-template-columns:1fr}}
 
 /* ——— Retour visuel ——— */
 body::before{content:"";position:fixed;top:0;left:0;height:3px;width:0;z-index:300;background:linear-gradient(90deg,#2a6851,#e6a668);opacity:0;transition:opacity .2s}

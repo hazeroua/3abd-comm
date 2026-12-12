@@ -3,12 +3,13 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { renderCvPdf as renderPdf } from './cv.mjs';
+import { inspectCvPdf } from './ats.mjs';
 import { INSTRUCTIONS, TOOLS, fillPrompt, SUBMIT_ORDER, releasePrompt } from './agent-contract.mjs';
 import { canonicalUrl } from './store.mjs';
 
 const ACTIVE = new Set(['running', 'sending']);
 
-export function createOrchestrator({ store, gateway, profile, cvService = null, browserFiles = null, captureEveryMs = 4000, resizeOnControl = true, log = console.log }) {
+export function createOrchestrator({ store, gateway, profile, cvService = null, browserFiles = null, photoService = null, captureEveryMs = 4000, resizeOnControl = true, log = console.log }) {
   const listeners = new Set();
   const live = new Map(); // id -> { capture, narration }
   const queue = [];
@@ -274,13 +275,17 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     }
     if (body.action === 'generate') {
       if (!cvService) return { error: 'Génération indisponible (modèle non configuré).' };
+      const verifiedCvs = store.cvs().filter(cv => cv.ficheValidee && cv.fiche?.faits?.length);
+      if (!verifiedCvs.length) return { error: 'Vérifie d’abord la fiche et les faits d’au moins un CV dans « Mes CV ».' };
       if (item.cv?.generation === 'en_cours') return { error: 'Une génération est déjà en cours.' };
       item.cv = { ...(item.cv || {}), generation: 'en_cours', erreurGeneration: null };
       event(item, 'info', 'Génération d’un CV adapté à l’offre…'); store.save(); notify(item);
       (async () => {
         try {
-          const content = await cvService.generate({ offre: item.offre, cvs: store.cvs(), verdict: item.cv?.verdict, instructions: String(body.instructions || '').slice(0, 800) });
-          const cv = await addGeneratedCv(content, item.offre);
+          const content = await cvService.generate({ offre: item.offre, cvs: verifiedCvs, verdict: item.cv?.verdict, instructions: String(body.instructions || '').slice(0, 800) });
+          const photo = body.avecPhoto && photoService ? photoService.read(body.photoVariante === 'processed' ? 'processed' : 'original') : null;
+          if (body.avecPhoto && !photo) throw new Error('Photo introuvable : ajoute-la dans « Mes CV » ou génère sans photo.');
+          const cv = await addGeneratedCv(content, item.offre, photo);
           item.cv = { ...item.cv, generation: 'fini', proposition: { cvId: cv.id, nonInclus: content.non_inclus || [] } };
           event(item, 'info', `CV généré : « ${cv.nom} ». Aperçu disponible.`);
         } catch (error) {
@@ -298,21 +303,22 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   async function addCvFromPdf(nom, buffer) {
     if (!buffer.subarray(0, 4).equals(Buffer.from('%PDF'))) throw new Error('Le fichier n’est pas un PDF.');
     if (buffer.length > 5 * 1024 * 1024) throw new Error('PDF trop lourd (5 Mo maximum).');
+    const diagnostic = await inspectCvPdf(buffer);
     const fiche = cvService ? await cvService.describe(buffer.toString('base64')) : null;
-    return store.addCv({ id: randomUUID(), nom: String(nom || fiche?.titre || 'Mon CV').slice(0, 80), origine: 'depose', ajouteLe: now(), taille: buffer.length, fiche, ficheValidee: false }, buffer);
+    return store.addCv({ id: randomUUID(), nom: String(nom || fiche?.titre || 'Mon CV').slice(0, 80), origine: 'depose', ajouteLe: now(), taille: buffer.length, fiche, ficheValidee: false, diagnostic }, buffer);
   }
-  async function addGeneratedCv(content, offre) {
-    const buffer = await renderPdf(content, offre?.langue === 'en' ? 'en' : 'fr');
+  async function addGeneratedCv(content, offre, photo = null) {
+    const buffer = await renderPdf(content, offre?.langue === 'en' ? 'en' : 'fr', photo);
     const faits = [...(content.experiences || []).flatMap(e => [`${e.poste} — ${e.organisation} (${e.dates})`, ...(e.puces || [])]), ...(content.formations || []).flatMap(f => [`${f.intitule} — ${f.etablissement} (${f.dates})`, ...(f.details || [])])];
     const fiche = { titre: content.titre, resume: content.profil, postes_vises: [offre?.intitule].filter(Boolean), points_forts: [], competences: content.competences || [], langue: offre?.langue === 'en' ? 'en' : 'fr', niveau: '', longueur_pages: 1, faits, identite: { prenom_nom: content.nom, ...content.contact } };
-    return store.addCv({ id: randomUUID(), nom: `${content.titre || 'CV adapté'} · ${offre?.entreprise || ''}`.trim().slice(0, 80), origine: 'genere', ajouteLe: now(), fiche, ficheValidee: false, contenu: content }, buffer);
+    return store.addCv({ id: randomUUID(), nom: `${content.titre || 'CV adapté'} · ${offre?.entreprise || ''}`.trim().slice(0, 80), origine: 'genere', ajouteLe: now(), fiche, ficheValidee: false, contenu: content, avecPhoto: Boolean(photo), diagnostic: await inspectCvPdf(buffer) }, buffer);
   }
   async function addCvFromText(nom, text) {
     if (!cvService) throw new Error('Mise en forme indisponible (modèle non configuré).');
     const content = await cvService.fromText(text);
     const buffer = await renderPdf(content, 'fr');
     const fiche = await cvService.describe(buffer.toString('base64'));
-    return store.addCv({ id: randomUUID(), nom: String(nom || content.titre || 'CV collé').slice(0, 80), origine: 'colle', ajouteLe: now(), fiche, ficheValidee: false, contenu: content }, buffer);
+    return store.addCv({ id: randomUUID(), nom: String(nom || content.titre || 'CV collé').slice(0, 80), origine: 'colle', ajouteLe: now(), fiche, ficheValidee: false, contenu: content, diagnostic: await inspectCvPdf(buffer) }, buffer);
   }
 
   async function handleCalls(item, result) {

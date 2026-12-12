@@ -10,6 +10,8 @@ let vnc = false; // bureau distant noVNC disponible
 let cvs = [];
 let cvAvailable = false;
 let editingCv = null;
+let photo = { presente: false, fondRetire: false };
+let photoVersion = Date.now();
 
 const STATUS = {
   queued: ['En attente', 'pill-progress'], running: ['L’agent travaille', 'pill-progress'], action: ['Action requise', 'pill-action'],
@@ -177,16 +179,19 @@ const ORIGINE = { depose: 'Déposé', genere: 'Généré par 3abd', colle: 'Coll
 function cvCard(cv) {
   const f = cv.fiche || {};
   if (editingCv === cv.id) {
-    return `<article class="card card-pad"><form class="cv-edit-form" data-cv="${safe(cv.id)}"><div class="field"><label>Nom du CV</label><input name="nom" value="${safe(cv.nom)}"></div><div class="field"><label>Titre</label><input name="titre" value="${safe(f.titre)}"></div><div class="field"><label>Résumé</label><textarea name="resume">${safe(f.resume)}</textarea></div><div class="field-row"><div class="field"><label>Postes visés (séparés par des virgules)</label><input name="postes_vises" value="${safe((f.postes_vises || []).join(', '))}"></div><div class="field"><label>Langue</label><select name="langue">${['fr', 'en', 'autre'].map(l => `<option value="${l}" ${f.langue === l ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div><div class="field"><label>Compétences (séparées par des virgules)</label><textarea name="competences">${safe((f.competences || []).join(', '))}</textarea></div><div class="button-row"><button class="btn btn-primary" type="submit">Enregistrer la fiche</button><button class="btn btn-outline" type="button" data-cv-cancel>Annuler</button></div></form></article>`;
+    return `<article class="card card-pad"><form class="cv-edit-form" data-cv="${safe(cv.id)}"><div class="field"><label>Nom du CV</label><input name="nom" value="${safe(cv.nom)}"></div><div class="field"><label>Titre</label><input name="titre" value="${safe(f.titre)}"></div><div class="field"><label>Résumé</label><textarea name="resume">${safe(f.resume)}</textarea></div><div class="field-row"><div class="field"><label>Postes visés (séparés par des virgules)</label><input name="postes_vises" value="${safe((f.postes_vises || []).join(', '))}"></div><div class="field"><label>Langue</label><select name="langue">${['fr', 'en', 'autre'].map(l => `<option value="${l}" ${f.langue === l ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div><div class="field"><label>Compétences (séparées par des virgules)</label><textarea name="competences">${safe((f.competences || []).join(', '))}</textarea></div><div class="field"><label>Faits vérifiés (un par ligne)</label><textarea name="faits" rows="8" required>${safe((f.faits || []).join('\n'))}</textarea><span class="field-help">Compare avec le PDF original. Seuls ces faits serviront à générer un autre CV.</span></div><div class="button-row"><button class="btn btn-primary" type="submit">Confirmer les faits et enregistrer</button><button class="btn btn-outline" type="button" data-cv-cancel>Annuler</button></div></form></article>`;
   }
   return `<article class="card card-pad cv-card"><div class="layout-header" style="margin-bottom:10px"><div><h3 class="section-title" style="margin:0 0 4px">${safe(cv.nom)}</h3><span class="muted tiny">${safe(ORIGINE[cv.origine] || '')} · ${new Date(cv.ajouteLe).toLocaleDateString('fr-FR')}${f.langue ? ` · ${safe(f.langue.toUpperCase())}` : ''}</span></div><span class="pill ${cv.ficheValidee ? 'pill-confirm' : 'pill-review'}">${cv.ficheValidee ? 'Fiche validée' : 'Fiche à vérifier'}</span></div>
   ${f.resume ? `<p class="lead" style="font-size:13px;margin:0 0 10px">${safe(f.resume)}</p>` : '<p class="muted tiny">Pas de fiche (modèle non configuré).</p>'}
   ${f.postes_vises?.length ? `<div class="fact-row"><span>Postes visés</span><span>${safe(f.postes_vises.join(', '))}</span></div>` : ''}
   ${f.competences?.length ? `<div class="fact-row"><span>Compétences</span><span>${safe(f.competences.slice(0, 10).join(', '))}</span></div>` : ''}
+  ${cv.diagnostic ? `<div class="cv-diagnostic ${cv.diagnostic.statut === 'lisible' ? 'cv-diagnostic-ok' : ''}"><strong>${cv.diagnostic.statut === 'illisible' ? 'Texte difficile à lire' : cv.diagnostic.statut === 'a_verifier' ? 'Lisibilité à vérifier' : 'Texte du PDF lisible'}</strong>${cv.diagnostic.raisons.length ? `<ul>${cv.diagnostic.raisons.map(r => `<li>${safe(r)}</li>`).join('')}</ul>` : '<p>Le texte essentiel semble récupérable.</p>'}<p>Ce contrôle ne prédit pas les décisions d’un recruteur ni un pourcentage de chances. Tu peux conserver ce CV tel quel. Pour générer une version adaptée, confirme les faits de sa fiche.</p></div>` : ''}
+  ${cv.avecPhoto ? '<p class="footnote">Cette version contient la photo choisie au moment de sa création.</p>' : ''}
   <div class="button-row" style="margin-top:14px"><a class="btn btn-outline" href="/api/cvs/${safe(cv.id)}/pdf" target="_blank" rel="noopener">Voir le PDF</a><button class="btn btn-outline" data-cv-edit="${safe(cv.id)}">Corriger la fiche</button><button class="btn btn-danger" data-cv-delete="${safe(cv.id)}">Retirer</button></div></article>`;
 }
 function renderCvs() {
   return `${formError ? `<div class="alert alert-error" role="alert">${safe(formError)}</div>` : ''}${heading('MES CV', 'Ta bibliothèque de CV.', 'Pour chaque offre, 3abd choisit le CV le plus adapté et te dit s’il convient. La fiche de chaque CV sert à ce choix : vérifie-la.')}
+  <section class="card card-pad photo-card"><div><h2 class="section-title">Ma photo <span class="muted tiny">· facultative</span></h2><p class="lead" style="font-size:13px">Ajoute une photo si tu souhaites l’utiliser dans les CV créés par 3abd. Tu choisis avec ou sans photo pour chaque candidature. Le modèle de texte ne reçoit pas la photo ; elle est insérée dans le PDF que tu relis avant l’envoi.</p><form id="photo-upload-form"><div class="field"><label for="photo-file">Photo JPG, PNG ou WebP · 5 Mo maximum</label><input id="photo-file" type="file" name="file" accept="image/jpeg,image/png,image/webp" required></div><button class="btn btn-secondary" type="submit">Enregistrer la photo</button></form></div>${photo.presente ? `<div><div class="photo-previews"><figure><img src="/api/photo/original?v=${photoVersion}" alt="Photo originale"><figcaption>Originale</figcaption></figure>${photo.fondRetire ? `<figure><img src="/api/photo/processed?v=${photoVersion}" alt="Photo sans arrière-plan"><figcaption>Fond retiré</figcaption></figure>` : ''}</div><div class="button-row"><button class="btn btn-outline" data-photo-action="remove_background">Retirer l’arrière-plan</button><button class="btn btn-danger" data-photo-action="delete">Supprimer ma photo</button></div><p class="footnote">Le retrait du fond crée un aperçu à choisir lors de la génération. Il ne modifie pas la photo originale ni le visage.</p></div>` : ''}</section>
   <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Ajouter un CV</h2><form id="cv-upload-form"><div class="field"><label for="cv-file">Fichier PDF (5 Mo maximum)</label><input id="cv-file" name="file" type="file" accept="application/pdf" required></div><div class="field"><label for="cv-nom">Nom (facultatif)</label><input id="cv-nom" name="nom" placeholder="Ex. CV marketing, CV anglais"></div><div class="button-row"><button class="btn btn-primary" type="submit">Ajouter →</button></div><p class="footnote">${cvAvailable ? 'L’IA lit le CV et rédige sa fiche (quelques secondes).' : 'Modèle non configuré : le CV est ajouté sans fiche.'}</p></form>
   <details class="answer-details"><summary>Coller un CV en texte</summary><form id="cv-text-form" style="margin-top:12px"><div class="field"><label for="cv-texte">Texte du CV</label><textarea id="cv-texte" name="texte" rows="8" required placeholder="Colle ici un CV préparé ailleurs (ChatGPT…)."></textarea></div><div class="field"><label>Nom (facultatif)</label><input name="nom"></div><button class="btn btn-secondary" type="submit">Mettre en page et ajouter</button></form></details></section>
   <aside class="card side-card"><h3>Comment ça marche ?</h3><div class="mini-step"><span class="step-number">1</span><span>Tu déposes un ou plusieurs CV : général, marketing, anglais…</span></div><div class="mini-step"><span class="step-number">2</span><span>Pour chaque offre, 3abd choisit le meilleur et donne un verdict.</span></div><div class="mini-step"><span class="step-number">3</span><span>S’il ne convient pas, tu vois pourquoi et tu choisis : le générer avec 3abd, le faire ailleurs, ou l’envoyer quand même.</span></div></aside></div>
@@ -205,7 +210,7 @@ function renderCvStep(item, head) {
   </section>
   <section class="card card-pad"><h2 class="section-title">Que veux-tu faire ?</h2>
   ${p ? `<div class="cv-proposal"><h3 class="section-title" style="font-size:15px">Proposition de 3abd</h3><iframe class="pdf-frame" src="/api/cvs/${safe(p.cvId)}/pdf" title="Aperçu du CV généré"></iframe>${p.nonInclus?.length ? `<p class="footnote">Non ajouté car absent de tes CV : ${safe(p.nonInclus.join(', '))}.</p>` : ''}<div class="button-row"><button class="btn btn-primary" data-cv-action="use" data-cv-id="${safe(p.cvId)}">Utiliser ce CV →</button></div></div><hr class="divider">` : ''}
-  ${cvAvailable ? `<form class="cv-generate-form"><div class="field"><label for="gen-instr">${p ? 'Retoucher' : 'Générer avec 3abd'}</label><textarea id="gen-instr" name="instructions" rows="2" placeholder="Facultatif : « mets en avant le marketing digital », « plus court »…"></textarea><span class="field-help">Uniquement à partir des faits de tes CV : rien n’est inventé.</span></div><button class="btn btn-secondary" type="submit" ${c.generation === 'en_cours' ? 'disabled' : ''}>${c.generation === 'en_cours' ? '<span class="spinner"></span> Génération en cours…' : p ? 'Générer une nouvelle version' : 'Générer un CV adapté'}</button>${c.erreurGeneration ? `<p class="footnote" style="color:#9b4e39">${safe(c.erreurGeneration)}</p>` : ''}</form><hr class="divider">` : ''}
+  ${cvAvailable ? `<form class="cv-generate-form"><div class="field"><label for="gen-instr">${p ? 'Retoucher' : 'Générer avec 3abd'}</label><textarea id="gen-instr" name="instructions" rows="2" placeholder="Facultatif : « mets en avant le marketing digital », « plus court »…"></textarea><span class="field-help">Uniquement à partir des faits confirmés dans « Mes CV ». Le nouveau CV utilise la mise en page de 3abd.</span></div>${photo.presente ? `<div class="field"><label class="photo-choice"><input type="checkbox" name="avecPhoto" checked> Ajouter ma photo à ce CV</label><select name="photoVariante" aria-label="Version de la photo"><option value="original">Photo originale</option>${photo.fondRetire ? '<option value="processed">Photo sans arrière-plan</option>' : ''}</select><span class="field-help">Choix propre à cette version. Vérifie le PDF avant de l’utiliser.</span></div>` : '<p class="footnote">CV sans photo. Tu peux en ajouter une dans « Mes CV ».</p>'}<button class="btn btn-secondary" type="submit" ${c.generation === 'en_cours' ? 'disabled' : ''}>${c.generation === 'en_cours' ? '<span class="spinner"></span> Génération en cours…' : p ? 'Générer une nouvelle version' : 'Générer un CV adapté'}</button>${c.erreurGeneration ? `<p class="footnote" style="color:#9b4e39">${safe(c.erreurGeneration)}</p>` : ''}</form><hr class="divider">` : ''}
   <form id="cv-elsewhere-form"><div class="field"><label for="cv-elsewhere">Je l’ai fait ailleurs : déposer le PDF</label><input id="cv-elsewhere" name="file" type="file" accept="application/pdf" required></div><button class="btn btn-secondary" type="submit">Déposer et réévaluer</button></form><hr class="divider">
   ${cvs.length ? `<div class="field"><label for="cv-choice">Envoyer quand même avec</label><select id="cv-choice">${options}</select></div><div class="button-row"><button class="btn btn-outline" data-cv-action="use-selected">Utiliser ce CV</button><button class="btn btn-text" data-cv-action="skip">Continuer sans CV</button></div>` : '<button class="btn btn-outline" data-cv-action="skip">Continuer sans CV</button>'}
   </section></div><section class="card card-pad" style="margin-top:20px"><h2 class="section-title">Journal</h2>${timeline(item)}</section>`;
@@ -257,12 +262,13 @@ async function go(next, id) {
   if (view !== 'application' || current) render(); else appRoot.innerHTML = skeleton();
   window.scrollTo(0, 0);
   try {
-    const [nextList, nextCurrent, nextCvs] = await Promise.all([
+    const [nextList, nextCurrent, nextCvs, nextPhoto] = await Promise.all([
       api('/api/applications'),
       view === 'application' && currentId ? api(`/api/applications/${currentId}`) : null,
       view === 'cvs' || view === 'application' ? api('/api/cvs') : null,
+      view === 'cvs' || view === 'application' ? api('/api/photo') : null,
     ]);
-    list = nextList; if (nextCurrent) current = nextCurrent; if (nextCvs) cvs = nextCvs;
+    list = nextList; if (nextCurrent) current = nextCurrent; if (nextCvs) cvs = nextCvs; if (nextPhoto) photo = nextPhoto;
     for (const item of list) if (!lastStatus.has(item.id)) lastStatus.set(item.id, item.status);
   } catch (error) { fail(error); }
   const typing = document.activeElement && ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName) && appRoot.contains(document.activeElement);
@@ -292,6 +298,14 @@ document.addEventListener('click', async event => {
     return control({ op: 'click', fx, fy }, 'Clic');
   }
   const cvEdit = event.target.closest('[data-cv-edit]');
+  const photoAction = event.target.closest('[data-photo-action]');
+  if (photoAction) {
+    const action = photoAction.dataset.photoAction;
+    if (action === 'delete' && !confirm('Supprimer ta photo et la version sans arrière-plan ? Les CV déjà créés restent inchangés.')) return;
+    const restore = busy(photoAction, action === 'delete' ? 'Suppression…' : 'Retrait du fond…');
+    try { photo = await api('/api/photo', { method: 'POST', timeout: 180000, body: { action } }); photoVersion = Date.now(); toast(action === 'delete' ? 'Photo supprimée.' : 'Fond retiré. Compare les deux versions avant de choisir.'); return go('cvs'); }
+    catch (error) { restore(); return fail(error); }
+  }
   if (cvEdit) { editingCv = cvEdit.dataset.cvEdit; return render(); }
   if (event.target.closest('[data-cv-cancel]')) { editingCv = null; return render(); }
   const cvDelete = event.target.closest('[data-cv-delete]');
@@ -347,7 +361,7 @@ document.addEventListener('change', event => {
 
 const SUBMIT_LABELS = {
   'login-form': 'Connexion…', 'offer-form': 'Lancement de l’agent…', 'cv-upload-form': 'Lecture du CV par l’IA…', 'cv-elsewhere-form': 'Lecture et réévaluation…',
-  'cv-text-form': 'Mise en page…', 'release-form': 'L’agent reprend…', 'answer-form': 'Envoi de ta réponse…', 'type-form': 'Saisie…',
+  'cv-text-form': 'Mise en page…', 'photo-upload-form': 'Préparation de la photo…', 'release-form': 'L’agent reprend…', 'answer-form': 'Envoi de ta réponse…', 'type-form': 'Saisie…',
 };
 
 document.addEventListener('submit', async event => {
@@ -370,6 +384,13 @@ document.addEventListener('submit', async event => {
       else toast('Candidature lancée : l’agent ouvre l’offre.');
       current = created; return go('application', created.id);
     }
+    if (form.id === 'photo-upload-form') {
+      const file = form.querySelector('input[type=file]').files[0];
+      if (!file) throw new Error('Choisis une photo.');
+      if (file.size > 5 * 1024 * 1024) throw new Error('Cette photo dépasse 5 Mo.');
+      photo = await api('/api/photo', { method: 'POST', body: { data: await fileToBase64(file) } });
+      photoVersion = Date.now(); toast('Photo enregistrée. Elle sera proposée lors de la génération.'); return go('cvs');
+    }
     if (form.id === 'cv-upload-form' || form.id === 'cv-elsewhere-form') {
       const file = form.querySelector('input[type=file]').files[0];
       if (!file) { restore(); return toast('Choisis d’abord un fichier PDF.', 'error'); }
@@ -386,11 +407,11 @@ document.addEventListener('submit', async event => {
       editingCv = added.id; toast('CV mis en page et ajouté. Vérifie sa fiche.'); return go('cvs');
     }
     if (form.classList.contains('cv-edit-form')) {
-      await api(`/api/cvs/${form.dataset.cv}`, { method: 'POST', body: { nom: data.nom, fiche: { titre: data.titre, resume: data.resume, postes_vises: data.postes_vises, competences: data.competences, langue: data.langue } } });
+      await api(`/api/cvs/${form.dataset.cv}`, { method: 'POST', body: { nom: data.nom, fiche: { titre: data.titre, resume: data.resume, postes_vises: data.postes_vises, competences: data.competences, faits: data.faits, langue: data.langue } } });
       editingCv = null; toast('Fiche enregistrée.'); return go('cvs');
     }
     if (form.classList.contains('cv-generate-form')) {
-      current = await api(`/api/applications/${currentId}/cv`, { method: 'POST', body: { action: 'generate', instructions: data.instructions } });
+      current = await api(`/api/applications/${currentId}/cv`, { method: 'POST', body: { action: 'generate', instructions: data.instructions, avecPhoto: data.avecPhoto === 'on', photoVariante: data.photoVariante } });
       toast('Génération lancée : ton CV adapté arrive dans quelques secondes.', 'info'); return go('application');
     }
     if (form.id === 'type-form') {
