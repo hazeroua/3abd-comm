@@ -11,6 +11,7 @@
 | [Configuration](configuration.md) | Profil, CV, modèles de lettre et d'e-mail, retours et versions. |
 | [Lettres de motivation](lettres-de-motivation.md) | Bibliothèque d'exemples, lettres IA, retours, prompt global Markdown et historique. |
 | [Crédits et prix](credits-et-prix.md) | Comparaison des API, coût d'une candidature, packs étudiants, marge et conditions de lancement. |
+| [Comptes étudiants et admin](comptes-et-admin.md) | Inscription libre, sécurité, crédits individuels, isolation d'OpenClaw et dashboard administrateur. |
 | [Interface](interface.md) | Dashboard épuré, suivi d'OpenClaw et règles de présentation. |
 | [Maquettes du lancement et du suivi](maquettes-lancement-suivi.md) | Écrans reliés du premier jalon, dont compte portail et reprise. |
 | [Maquettes de la revue et du résultat](maquettes-revue-resultat.md) | Correction, validation, envoi manuel, reçu et envoi incertain. |
@@ -26,6 +27,6 @@
 
 ## État du projet
 
-Il existe dans l'espace de travail local un prototype Node.js qui illustre Telegram, la configuration, le dashboard et une boucle d'agent navigateur simulée dans les tests. Il n'a pas été vérifié avec un Gateway OpenClaw installé ni avec un portail de recrutement réel. **Le présent dépôt GitHub contient la documentation produit ; le prototype local n'est pas une preuve de faisabilité du parcours.**
+Le dépôt contient désormais un dashboard Node.js déployé, relié à OpenClaw, avec bibliothèque de CV et de lettres et un barème de crédits pour le pilote. Son accès reste mono-utilisateur avec un mot de passe partagé et un profil fictif. **L'inscription libre, l'isolation des étudiants, les crédits transactionnels et la page admin sont à construire** selon [Comptes étudiants et admin](comptes-et-admin.md). Les tests automatisés du navigateur utilisent un faux Gateway ; ils ne prouvent pas la réussite sur tous les portails réels.
 
 Dernière mise à jour : 12 décembre 2026.
