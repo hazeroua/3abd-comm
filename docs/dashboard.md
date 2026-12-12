@@ -40,6 +40,16 @@ Mécanisme vérifié sur un vrai Gateway OpenClaw : l'agent atteint les outils 3
 
 **Limite connue :** pendant le remplissage, l'agent garde techniquement accès au bouton d'envoi. Le respect de la consigne est mesuré sur chaque portail testé (ticket #20).
 
+## Prise de main
+
+L'étudiant peut piloter lui-même le navigateur de l'agent depuis le dashboard, à tout moment avant l'envoi : pendant que l'agent travaille, quand il est arrêté, quand il attend une action, ou pendant la relecture pour corriger un champ.
+
+- **Déclenchement :** bouton « Prendre la main », ou demande de l'agent avec `action_requise` de type `prise_de_main` (connexion avec mot de passe, CAPTCHA, code reçu par e-mail ou SMS). L'agent a pour consigne de ne jamais demander de mot de passe par écrit.
+- **Gestes :** clic directement sur l'image (position convertie en coordonnées de la page, navigateur réglé à 1280 × 800), touches (Entrée, Tab, Effacer, Échap, défilement…) et texte écrit dans le champ sélectionné.
+- **Confidentialité :** les gestes passent par `/tools/invoke` vers le navigateur, jamais par le modèle. Le texte tapé n'est ni journalisé ni enregistré par 3abd. Le champ de saisie est masqué par défaut. Un test vérifie qu'un mot de passe tapé n'arrive ni chez l'agent ni dans le journal.
+- **Restitution :** « Rendre la main à l'agent », avec un message facultatif. L'agent observe d'abord la page, puis continue. Si la prise de main a eu lieu pendant la relecture, l'agent revérifie le formulaire et le dossier doit être relu à nouveau.
+- **Un seul navigateur :** pendant une prise de main, les autres dossiers attendent.
+
 ## Lancer en local
 
 ```bash
@@ -64,6 +74,6 @@ Côté OpenClaw, la commande de démarrage active aussi `gateway.http.endpoints.
 ## Pas encore fait
 
 - CV et lettre réels (#17) : l'agent ne joint pas encore de document ; il le signale avec `action_requise`.
-- Comptes portail sans exposer le mot de passe au modèle (#18).
+- Comptes portail : la prise de main permet déjà de saisir un mot de passe sans l'exposer au modèle ; reste à le mémoriser de façon chiffrée pour les candidatures suivantes (#18).
 - Profil réel de l'étudiant : le profil fictif `app/config/profil-fictif.json` est utilisé pour tous les essais.
 - Une seule exécution d'agent à la fois (un seul navigateur) : les dossiers suivants attendent leur tour.

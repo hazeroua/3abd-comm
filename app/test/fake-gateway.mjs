@@ -5,7 +5,7 @@ import http from 'node:http';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNgYGD4z8DAwMDAwMAAAAQAAf9n2m8AAAAASUVORK5CYII=';
 
 export function startFakeGateway({ port = 0, token = 'test-token', delayMs = 30 } = {}) {
-  const stats = { submits: 0, turns: 0, aborted: 0 };
+  const stats = { submits: 0, turns: 0, aborted: 0, actions: [], inputs: [] };
   const sessions = new Map(); // user -> { url }
   let n = 0;
   const server = http.createServer(async (req, res) => {
@@ -13,12 +13,19 @@ export function startFakeGateway({ port = 0, token = 'test-token', delayMs = 30 
     let raw = ''; for await (const c of req) raw += c;
     const body = raw ? JSON.parse(raw) : {};
     if (req.url === '/v1/models') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[{"id":"openclaw"}]}'); }
+    if (req.url === '/tools/invoke' && body.args?.action !== 'screenshot') {
+      stats.actions.push(body.args);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (body.args?.action === 'snapshot') return res.end(JSON.stringify({ ok: true, result: { content: [{ type: 'text', text: '- textbox "Mot de passe" [active] [ref=e9]:' }] } }));
+      return res.end(JSON.stringify({ ok: true, result: { content: [{ type: 'text', text: '{"ok":true}' }] } }));
+    }
     if (req.url === '/tools/invoke') {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, result: { content: [{ type: 'image', data: PNG, mimeType: 'image/png' }], details: { url: 'https://portail.test/form' } } }));
     }
     if (req.url !== '/v1/responses') { res.writeHead(404); return res.end(); }
     stats.turns++;
+    stats.inputs.push(JSON.stringify(body.input));
     const id = `resp_${++n}`;
     let url = typeof body.input === 'string' ? (body.input.match(/Offre : (\S+)/) || [])[1] || '' : '';
     if (url) sessions.set(body.user, { url }); else url = sessions.get(body.user)?.url || '';
@@ -39,13 +46,17 @@ export function startFakeGateway({ port = 0, token = 'test-token', delayMs = 30 
       stats.submits++;
       await text('→ Je clique une seule fois sur « Envoyer ma candidature »\n');
       await call('envoi_effectue', /incertain/.test(url) ? { statut: 'incertain', confirmation: '' } : { statut: 'confirme', confirmation: 'Merci, votre candidature a bien été reçue.', reference: 'NC-2027-001' });
+    } else if (/a pris la main/.test(output) || /a pris la main/.test(String(body.input))) {
+      await text('→ J’observe la page après ta prise de main\n');
+      await call('dossier_pret', report);
     } else if (/Réponse de l'étudiant/.test(output)) {
       await text('→ Je reprends avec ta réponse\n→ Je termine le formulaire\n');
       await call('dossier_pret', report);
     } else {
       await text("→ J'ouvre l'offre\n→ Je lis l'intitulé et l'entreprise\n");
       await text('→ Je remplis le champ Nom\n');
-      if (/compte/.test(url)) await call('action_requise', { type: 'question', message: 'Le portail demande une date de disponibilité absente du profil.', question: 'Quelle date de disponibilité indiquer ?' });
+      if (/main/.test(url) && !/Reprends/.test(String(body.input))) await call('action_requise', { type: 'prise_de_main', message: 'Connecte-toi au portail avec ton mot de passe.' });
+      else if (/compte/.test(url)) await call('action_requise', { type: 'question', message: 'Le portail demande une date de disponibilité absente du profil.', question: 'Quelle date de disponibilité indiquer ?' });
       else await call('dossier_pret', report);
     }
     await emit({ type: 'response.completed', response: { id, status: 'completed' } });

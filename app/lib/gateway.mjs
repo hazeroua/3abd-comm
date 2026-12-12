@@ -96,5 +96,35 @@ export function createGateway({ url, token, fetchImpl = fetch }) {
     }
   }
 
-  return { health, runTurn, screenshot, screenshotError: () => lastScreenshotError };
+  // Action humaine dans le navigateur de l'agent (prise de main). Ne passe par aucun modèle.
+  async function browser(args, timeoutMs = 20000) {
+    const response = await fetchImpl(`${base}/tools/invoke`, {
+      method: 'POST', headers, signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify({ tool: 'browser', args: { profile: 'openclaw', ...args } }),
+    });
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok || json.ok === false) throw new Error(json?.error?.message || `HTTP ${response.status}`);
+    return json.result || {};
+  }
+  const act = request => browser({ action: 'act', request });
+  async function activeRef() {
+    const result = await browser({ action: 'snapshot' });
+    const text = (result.content || []).filter(p => p.type === 'text').map(p => p.text).join('\n');
+    const line = text.split('\n').find(l => l.includes('[active]') && /\[ref=[\w-]+\]/.test(l));
+    return line ? line.match(/\[ref=([\w-]+)\]/)[1] : null;
+  }
+
+  return {
+    health, runTurn, screenshot, screenshotError: () => lastScreenshotError,
+    resize: (width, height) => act({ kind: 'resize', width, height }),
+    clickAt: (x, y) => act({ kind: 'clickCoords', x: Math.round(x), y: Math.round(y) }),
+    press: key => act({ kind: 'press', key }),
+    // Remplace le contenu du champ sélectionné (gère les accents) ; sinon frappe touche par touche.
+    async typeText(text) {
+      const ref = await activeRef();
+      if (ref) return act({ kind: 'type', ref, text });
+      for (const char of text) await act({ kind: 'press', key: char });
+      return {};
+    },
+  };
 }

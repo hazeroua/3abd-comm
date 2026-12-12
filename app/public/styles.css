@@ -11,3 +11,4 @@ details.answer-details{border:1px solid #e6ebe4;border-radius:10px;padding:13px 
 .grid-live{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr);gap:22px;align-items:start}.grid-live .live-shot{min-height:320px;max-height:70vh}.grid-live .card:last-child{max-height:80vh;overflow:auto}
 @media(max-width:980px){.grid-live{grid-template-columns:1fr}.grid-live .card:last-child{max-height:none}}
 [hidden]{display:none!important}
+.shot-wrap{position:relative;line-height:0}.live-shot.clickable{cursor:crosshair}.click-dot{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;border:3px solid #e6a668;background:rgba(230,166,104,.35);pointer-events:none}.key-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.btn-key{min-height:34px;padding:6px 10px;font-size:11px}.control-surface{outline:3px solid #cfdcf0;outline-offset:2px}

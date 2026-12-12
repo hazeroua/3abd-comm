@@ -94,14 +94,14 @@ const server = http.createServer(async (request, response) => {
       const { item, existed } = orchestrator.create(String(offerUrl));
       return send(response, existed ? 200 : 201, { ...publicView(item, true), existed });
     }
-    const match = path.match(/^\/api\/applications\/([\w-]+)(?:\/(answer|approve|relaunch|capture|stop|resume))?$/);
+    const match = path.match(/^\/api\/applications\/([\w-]+)(?:\/(answer|approve|relaunch|capture|stop|resume|control))?$/);
     if (match) {
       const [, id, verb] = match;
       const item = store.get(id);
       if (!item) return send(response, 404, { error: 'Dossier introuvable.' });
       if (!verb && request.method === 'GET') return send(response, 200, publicView(item, true));
       if (verb === 'capture') {
-        const working = ['running', 'sending'].includes(item.status);
+        const working = ['running', 'sending', 'control'].includes(item.status);
         const shot = working ? orchestrator.capture(id) : await orchestrator.captureNow(id);
         if (!shot) return send(response, 404, { error: 'Aucune capture pour le moment.', raison: orchestrator.captureError() });
         return send(response, 200, Buffer.from(shot.data, 'base64'), { 'content-type': shot.mimeType });
@@ -112,6 +112,7 @@ const server = http.createServer(async (request, response) => {
         : verb === 'approve' ? orchestrator.approve(id, body.reportHash)
         : verb === 'stop' ? orchestrator.stop(id)
         : verb === 'resume' ? orchestrator.resume(id)
+        : verb === 'control' ? await (body.op === 'take' ? orchestrator.takeControl(id) : body.op === 'release' ? orchestrator.releaseControl(id, body.note) : orchestrator.controlAction(id, body))
         : orchestrator.relaunch(id);
       if (outcome.error) return send(response, 409, { error: outcome.error });
       return send(response, 200, publicView(outcome.item, true));
