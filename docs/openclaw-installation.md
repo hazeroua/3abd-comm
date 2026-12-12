@@ -157,6 +157,7 @@ Différence avec une installation locale : le Gateway est joignable depuis Inter
 | Télémétrie | coupée (`DO_NOT_TRACK=1`) |
 | Outils de l'agent | limités au navigateur : `tools.allow` est réappliqué dans la commande de démarrage à chaque lancement |
 | Chrome | `browser.noSandbox: true`, réappliqué au démarrage (voir ci-dessous) |
+| Analyse des captures par un modèle | désactivée : `tools.media.image.enabled: false` |
 | Modèle par défaut | `anthropic/claude-sonnet-5-5` (clé `ANTHROPIC_API_KEY` dans les variables Railway) |
 
 Le jeton `OPENCLAW_GATEWAY_TOKEN` a été généré par Railway : personne ne l'a vu en dehors de l'onglet *Variables* du service.
@@ -213,4 +214,5 @@ Limite : httpbin est un formulaire simple, sur une seule page et sans compte. Le
 - L'onboarding active le profil d'outils `full` sans prévenir clairement : le restreindre est obligatoire pour 3abd.
 - OpenClaw envoie de la télémétrie à `telemetry.openclaw.ai` par défaut.
 - Sur Railway, le template fait tourner le conteneur en root (pour écrire sur le volume). Chrome refuse alors de démarrer : `Running as root without --no-sandbox is not supported`. On active `browser.noSandbox`. Le bac à sable interne de Chrome est désactivé, c'est le conteneur qui isole. C'est acceptable pour la preuve avec un profil fictif. Avant un pilote avec de vrais étudiants, il faudra faire tourner OpenClaw sous un utilisateur non root et réactiver le bac à sable.
+- **Coût caché des captures :** dès qu'un modèle de vision est disponible (ici via la clé Anthropic), OpenClaw fait décrire chaque capture du navigateur par un modèle (Claude Opus 5.5) et renvoie du texte au lieu de l'image. Cela touche les captures du dashboard comme celles de l'agent. On règle `tools.media.image.enabled: false` (réappliqué au démarrage) : l'image brute est renvoyée, sans appel au modèle. Le dashboard coupe ses captures s'il détecte à nouveau une analyse.
 - Un « redeploy » Railway réutilise les réglages du déploiement précédent : après un changement de commande de démarrage, il faut un nouveau déploiement complet.
