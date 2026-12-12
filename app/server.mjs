@@ -13,6 +13,7 @@ import { createLlm } from './lib/llm.mjs';
 import { createCvService } from './lib/cv.mjs';
 import { createBrowserFiles } from './lib/browser-files.mjs';
 import { createPhotoService } from './lib/photo.mjs';
+import { createLetterService } from './lib/letters.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -31,6 +32,7 @@ const llm = createLlm({ apiKey: env.ANTHROPIC_API_KEY, model: env.CV_MODEL || 'c
 const cvService = llm.enabled ? createCvService({ llm }) : null;
 const browserFiles = createBrowserFiles({ filesUrl: env.BROWSER_FILES_URL, token: env.BROWSER_FILES_TOKEN, cdpUrl: env.BROWSER_CDP_URL });
 const photoService = createPhotoService(dataDir);
+const letterService = createLetterService({ store, llm });
 const orchestrator = createOrchestrator({ store, gateway, profile, cvService, browserFiles, photoService, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !vncUrl });
 
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
@@ -109,6 +111,44 @@ const server = http.createServer(async (request, response) => {
     if (path.startsWith('/api/') && !authenticated(request)) return send(response, 401, { error: 'Connexion requise.' });
 
     if (path === '/api/session') return send(response, 200, { ok: true, passwordRequired: Boolean(password), vnc: Boolean(vncUrl), cv: Boolean(cvService), depotAuto: browserFiles.enabled });
+    if (path === '/api/letters' && request.method === 'GET') return send(response, 200, letterService.snapshot());
+    if (path === '/api/letters' && request.method === 'POST') {
+      try { return send(response, 201, await letterService.generate(await readJson(request, 30_000))); }
+      catch (error) { return send(response, 400, { error: error.message }); }
+    }
+    if (path === '/api/letter-examples' && request.method === 'POST') {
+      try { return send(response, 201, letterService.addExample(await readJson(request, 20_000))); }
+      catch (error) { return send(response, 400, { error: error.message }); }
+    }
+    const exampleMatch = path.match(/^\/api\/letter-examples\/([\w-]+)$/);
+    if (exampleMatch && request.method === 'DELETE') {
+      try { letterService.removeExample(exampleMatch[1]); return send(response, 200, { ok: true }); }
+      catch (error) { return send(response, 404, { error: error.message }); }
+    }
+    if (path === '/api/letter-prompt' && request.method === 'POST') {
+      try { return send(response, 201, letterService.editPrompt(await readJson(request, 40_000))); }
+      catch (error) { return send(response, 409, { error: error.message }); }
+    }
+    if (path === '/api/letter-prompt/restore' && request.method === 'POST') {
+      try { const body = await readJson(request); return send(response, 201, letterService.restorePrompt(body.version, body.baseVersion)); }
+      catch (error) { return send(response, 409, { error: error.message }); }
+    }
+    const promptMatch = path.match(/^\/api\/letter-prompt\/(\d+)$/);
+    if (promptMatch && request.method === 'GET') {
+      const version = letterService.getPrompt(promptMatch[1]);
+      return version ? send(response, 200, version) : send(response, 404, { error: 'Version introuvable.' });
+    }
+    const letterMatch = path.match(/^\/api\/letters\/([\w-]+)(?:\/(feedback))?$/);
+    if (letterMatch) {
+      if (letterMatch[2] === 'feedback' && request.method === 'POST') {
+        try { return send(response, 201, await letterService.addFeedback(letterMatch[1], await readJson(request, 5000))); }
+        catch (error) { return send(response, 400, { error: error.message }); }
+      }
+      if (!letterMatch[2] && request.method === 'GET') {
+        const letter = letterService.getLetter(letterMatch[1]);
+        return letter ? send(response, 200, letter) : send(response, 404, { error: 'Lettre introuvable.' });
+      }
+    }
     if (path === '/api/photo' && request.method === 'GET') return send(response, 200, photoService.state());
     if (path === '/api/photo' && request.method === 'POST') {
       const body = await readJson(request, 8_000_000);
