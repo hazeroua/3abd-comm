@@ -12,6 +12,10 @@ let cvAvailable = false;
 let editingCv = null;
 let photo = { presente: false, fondRetire: false };
 let photoVersion = Date.now();
+let lettersData = { examples: [], letters: [], prompt: null, promptVersions: [], modelAvailable: false };
+let selectedLetterId = null;
+let historicalPrompt = null;
+let letterOfferId = '';
 
 const STATUS = {
   queued: ['En attente', 'pill-progress'], running: ['L’agent travaille', 'pill-progress'], action: ['Action requise', 'pill-action'],
@@ -92,6 +96,7 @@ function render() {
   else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
   else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action', 'cv'].includes(i.status)));
   else if (view === 'cvs') appRoot.innerHTML = renderCvs();
+  else if (view === 'letters') appRoot.innerHTML = renderLetters();
   else if (view === 'application' && current) { appRoot.innerHTML = renderApplication(current); loadLiveShot(); }
   document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === view));
   const count = list.filter(i => ['review', 'action', 'cv'].includes(i.status)).length;
@@ -216,6 +221,24 @@ function renderCvStep(item, head) {
   </section></div><section class="card card-pad" style="margin-top:20px"><h2 class="section-title">Journal</h2>${timeline(item)}</section>`;
 }
 
+// ——— Bibliothèque de lettres et préférences d'écriture ———
+function renderLetters() {
+  const { examples, letters, prompt, promptVersions, modelAvailable } = lettersData;
+  const chosen = letters.find(letter => letter.id === selectedLetterId) || letters[0];
+  const selectedOffer = list.find(item => item.id === letterOfferId);
+  const knownOffers = list.filter(item => item.offre?.intitule && item.offre?.entreprise);
+  return `${heading('MES LETTRES', 'Des lettres qui apprennent de tes retours.', 'Apporte tes exemples, relis chaque lettre créée par 3abd et décide quelles préférences valent pour les prochaines candidatures.')}
+  ${!modelAvailable ? '<div class="alert"><strong>Génération indisponible</strong>Le modèle de texte n’est pas configuré. Tu peux enregistrer des exemples et modifier ton prompt global.</div>' : ''}
+  <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Créer une lettre</h2><form id="letter-generate-form"><div class="field"><label for="letter-offer">Offre déjà ouverte (facultatif)</label><select id="letter-offer" name="applicationId"><option value="">Saisir une offre ci-dessous</option>${knownOffers.map(item => `<option value="${safe(item.id)}" ${item.id === letterOfferId ? 'selected' : ''}>${safe(item.offre.intitule)} · ${safe(item.offre.entreprise)}</option>`).join('')}</select></div><div class="field-row"><div class="field"><label for="letter-title">Poste</label><input id="letter-title" name="title" value="${safe(selectedOffer?.offre?.intitule || '')}" required maxlength="200"></div><div class="field"><label for="letter-company">Entreprise</label><input id="letter-company" name="company" value="${safe(selectedOffer?.offre?.entreprise || '')}" required maxlength="200"></div></div><div class="field"><label for="letter-description">Description de l’offre</label><textarea id="letter-description" name="description" rows="5" maxlength="8000" placeholder="Missions, compétences recherchées, contexte…">${safe(selectedOffer?.offre?.resume || '')}</textarea></div><div class="field"><label for="letter-instructions">Consigne propre à cette lettre (facultatif)</label><textarea id="letter-instructions" name="instructions" rows="2" maxlength="2000" placeholder="Ex. : insiste sur mon intérêt pour ce secteur."></textarea></div>${examples.length ? `<fieldset class="letter-example-picks"><legend>Exemples à utiliser (5 maximum)</legend>${examples.map((example, i) => `<label><input type="checkbox" name="exampleIds" value="${safe(example.id)}" ${i < 5 ? 'checked' : ''}> ${safe(example.title)}</label>`).join('')}</fieldset>` : ''}<button class="btn btn-primary" type="submit" ${modelAvailable ? '' : 'disabled'}>Générer une lettre →</button><p class="footnote">3abd utilise uniquement les faits confirmés dans « Mes CV ». La lettre reste un brouillon tant que tu ne l’as pas validée dans un dossier.</p></form></section>
+  <section class="card card-pad"><h2 class="section-title">Ajouter un exemple</h2><form id="letter-example-form"><div class="field"><label for="example-title">Titre</label><input id="example-title" name="title" required maxlength="120" placeholder="Ex. Lettre de stage marketing"></div><div class="field"><label for="example-context">Contexte (facultatif)</label><input id="example-context" name="context" maxlength="1000" placeholder="Poste, entreprise, ce que tu aimes dans cet exemple"></div><div class="field"><label for="example-text">Texte de ta lettre</label><textarea id="example-text" name="text" rows="8" maxlength="12000" required placeholder="Colle une lettre que tu as écrite ou approuvée."></textarea></div><button class="btn btn-secondary" type="submit">Ajouter à ma bibliothèque</button></form></section></div>
+  <section class="letters-section"><h2 class="section-title">Tes exemples · ${examples.length}</h2>${examples.length ? `<div class="letter-list">${examples.map(example => `<details class="card letter-list-item"><summary><strong>${safe(example.title)}</strong><span class="muted tiny">${new Date(example.createdAt).toLocaleDateString('fr-FR')}</span></summary>${example.context ? `<p class="muted tiny">${safe(example.context)}</p>` : ''}<div class="doc-paper letter-paper">${safe(example.text)}</div><button class="btn btn-danger" type="button" data-example-delete="${safe(example.id)}">Retirer de la bibliothèque</button></details>`).join('')}</div>` : '<p class="muted tiny">Aucun exemple pour le moment.</p>'}</section>
+  <section class="letters-section"><h2 class="section-title">Lettres écrites par 3abd · ${letters.length}</h2>${letters.length ? `<div class="letter-workspace"><div class="letter-list">${letters.map(letter => `<button type="button" class="card letter-choice ${chosen?.id === letter.id ? 'selected' : ''}" data-letter-select="${safe(letter.id)}"><strong>${safe(letter.offer.title)} · ${safe(letter.offer.company)}</strong><span class="muted tiny">${new Date(letter.createdAt).toLocaleDateString('fr-FR')} · prompt v${letter.promptVersion}${letter.parentId ? ' · révision' : ''}${letter.feedback.length ? ` · ${letter.feedback.length} retour(s)` : ''}</span></button>`).join('')}</div><article class="card card-pad">${chosen ? renderChosenLetter(chosen) : ''}</article></div>` : '<section class="card empty"><div class="empty-symbol">✉</div><h2>Aucune lettre générée.</h2><p>Choisis une offre et crée une première version.</p></section>'}</section>
+  <section class="letters-section card card-pad"><div class="layout-header"><div><h2 class="section-title" style="margin-bottom:5px">Prompt global · version ${prompt?.version || 1}</h2><p class="muted tiny">Lisible, modifiable et utilisé pour les prochaines lettres. Chaque enregistrement crée une version.</p></div><button class="btn btn-outline" type="button" data-prompt-download>Télécharger le Markdown</button></div><form id="letter-prompt-form"><div class="field"><label for="prompt-markdown">Document Markdown complet</label><textarea id="prompt-markdown" name="markdown" rows="17" maxlength="30000" required spellcheck="true">${safe(prompt?.markdown || '')}</textarea><span class="field-help">Le journal des versions est maintenu automatiquement. Tu peux modifier les consignes et l’analyse ; l’ancienne version complète reste accessible.</span></div><div class="field"><label for="prompt-reason">Pourquoi ce changement ?</label><input id="prompt-reason" name="reason" maxlength="300" placeholder="Ex. : ton plus direct et paragraphes plus courts"></div><button class="btn btn-primary" type="submit">Enregistrer une nouvelle version</button></form><hr class="divider"><h3 class="section-title">Historique complet</h3><div class="letter-history">${promptVersions.map(v => `<button class="btn btn-outline" type="button" data-prompt-version="${v.version}">v${v.version} · ${new Date(v.createdAt).toLocaleDateString('fr-FR')} · ${safe(v.source)}</button>`).join('')}</div>${historicalPrompt ? `<div class="letter-history-preview"><h3>Version ${historicalPrompt.version} · ${safe(historicalPrompt.reason)}</h3><pre>${safe(historicalPrompt.markdown)}</pre><button class="btn btn-secondary" type="button" data-prompt-restore="${historicalPrompt.version}">Restaurer ce contenu comme nouvelle version</button></div>` : ''}</section>`;
+}
+function renderChosenLetter(letter) {
+  return `<div class="layout-header"><div><h3 class="section-title" style="margin-bottom:5px">${safe(letter.offer.title)} · ${safe(letter.offer.company)}</h3><span class="muted tiny">${new Date(letter.createdAt).toLocaleString('fr-FR')} · prompt global v${letter.promptVersion}${letter.parentId ? ' · nouvelle version après retour' : ''}</span></div></div><div class="doc-paper letter-paper">${safe(letter.text)}</div><p class="footnote">Cette version reste conservée telle quelle, même si tu modifies le prompt global.</p><h4 class="section-title" style="font-size:15px;margin-top:25px">Tes retours</h4>${letter.feedback.length ? `<div class="letter-feedback-list">${letter.feedback.map(f => `<div class="alert alert-info"><strong>${f.global ? `Ajouté au prompt global v${f.promptVersion}` : 'Retour propre à cette offre'}</strong>${safe(f.text)}</div>`).join('')}</div>` : '<p class="muted tiny">Pas encore de retour sur cette version.</p>'}<form id="letter-feedback-form" data-letter="${safe(letter.id)}"><div class="field"><label for="letter-feedback">Qu’est-ce qu’il faut améliorer ?</label><textarea id="letter-feedback" name="text" rows="4" required maxlength="3000" placeholder="Ex. : accroche plus directe ; évite les formules trop solennelles."></textarea></div><label class="letter-global-check"><input type="checkbox" name="global" value="on"> Appliquer aussi ce retour à mes prochaines lettres</label><p class="field-help">Décoche si cette correction concerne uniquement cette offre. Si tu coches, 3abd met à jour le prompt global et son analyse ; tu pourras les modifier.</p><button class="btn btn-secondary" type="submit">Enregistrer le retour</button></form>${letter.feedback.length ? `<button class="btn btn-outline" type="button" data-letter-revise="${safe(letter.id)}">Créer une nouvelle version avec le dernier retour →</button>` : ''}`;
+}
+
 const fileToBase64 = file => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(file); });
 function renderApplication(item) {
   const head = `${back()}${flash ? `<div class="alert alert-info" role="status">${safe(flash)}</div>` : ''}<div class="layout-header"><div>${heading(host(item.url), title(item), item.offre ? `${item.offre.entreprise}${item.offre.lieu ? ' · ' + item.offre.lieu : ''}` : item.url)}</div>${pill(item)}</div>`;
@@ -262,13 +285,15 @@ async function go(next, id) {
   if (view !== 'application' || current) render(); else appRoot.innerHTML = skeleton();
   window.scrollTo(0, 0);
   try {
-    const [nextList, nextCurrent, nextCvs, nextPhoto] = await Promise.all([
+    const [nextList, nextCurrent, nextCvs, nextPhoto, nextLetters] = await Promise.all([
       api('/api/applications'),
       view === 'application' && currentId ? api(`/api/applications/${currentId}`) : null,
       view === 'cvs' || view === 'application' ? api('/api/cvs') : null,
       view === 'cvs' || view === 'application' ? api('/api/photo') : null,
+      view === 'letters' ? api('/api/letters') : null,
     ]);
     list = nextList; if (nextCurrent) current = nextCurrent; if (nextCvs) cvs = nextCvs; if (nextPhoto) photo = nextPhoto;
+    if (nextLetters) lettersData = nextLetters;
     for (const item of list) if (!lastStatus.has(item.id)) lastStatus.set(item.id, item.status);
   } catch (error) { fail(error); }
   const typing = document.activeElement && ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName) && appRoot.contains(document.activeElement);
@@ -289,6 +314,38 @@ async function control(body, label) {
 }
 
 document.addEventListener('click', async event => {
+  const letterSelect = event.target.closest('[data-letter-select]');
+  if (letterSelect) { selectedLetterId = letterSelect.dataset.letterSelect; render(); return; }
+  const exampleDelete = event.target.closest('[data-example-delete]');
+  if (exampleDelete) {
+    const restore = busy(exampleDelete, 'Retrait…');
+    try { await api(`/api/letter-examples/${exampleDelete.dataset.exampleDelete}`, { method: 'DELETE' }); toast('Exemple retiré. Les lettres déjà écrites restent inchangées.'); return go('letters'); }
+    catch (error) { restore(); return fail(error); }
+  }
+  const promptVersion = event.target.closest('[data-prompt-version]');
+  if (promptVersion) {
+    try { historicalPrompt = await api(`/api/letter-prompt/${promptVersion.dataset.promptVersion}`); render(); document.querySelector('.letter-history-preview')?.scrollIntoView({ block: 'nearest' }); }
+    catch (error) { fail(error); }
+    return;
+  }
+  const promptRestore = event.target.closest('[data-prompt-restore]');
+  if (promptRestore) {
+    const restore = busy(promptRestore, 'Restauration…');
+    try { await api('/api/letter-prompt/restore', { method: 'POST', body: { version: Number(promptRestore.dataset.promptRestore), baseVersion: lettersData.prompt.version } }); historicalPrompt = null; toast('Ancien contenu restauré dans une nouvelle version.'); return go('letters'); }
+    catch (error) { restore(); return fail(error); }
+  }
+  if (event.target.closest('[data-prompt-download]')) {
+    const blob = new Blob([lettersData.prompt.markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `3abd-prompt-lettres-v${lettersData.prompt.version}.md`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); return;
+  }
+  const revise = event.target.closest('[data-letter-revise]');
+  if (revise) {
+    const parent = lettersData.letters.find(letter => letter.id === revise.dataset.letterRevise);
+    if (!parent) return;
+    const restore = busy(revise, 'Rédaction…');
+    try { const letter = await api('/api/letters', { method: 'POST', timeout: 150000, body: { parentId: parent.id, applicationId: parent.applicationId, title: parent.offer.title, company: parent.offer.company, description: parent.offer.description, exampleIds: parent.exampleIds } }); selectedLetterId = letter.id; toast('Nouvelle version créée. Compare-la avec la précédente.'); return go('letters'); }
+    catch (error) { restore(); return fail(error); }
+  }
   const shot = event.target.closest('#live-shot.clickable');
   if (shot) {
     const box = shot.getBoundingClientRect();
@@ -357,11 +414,19 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('change', event => {
   if (event.target.id === 'show-text') { const input = document.getElementById('type-text'); if (input) input.type = event.target.checked ? 'text' : 'password'; }
+  if (event.target.id === 'letter-offer') {
+    letterOfferId = event.target.value;
+    const offer = list.find(item => item.id === letterOfferId)?.offre;
+    document.getElementById('letter-title').value = offer?.intitule || '';
+    document.getElementById('letter-company').value = offer?.entreprise || '';
+    document.getElementById('letter-description').value = offer?.resume || '';
+  }
 });
 
 const SUBMIT_LABELS = {
   'login-form': 'Connexion…', 'offer-form': 'Lancement de l’agent…', 'cv-upload-form': 'Lecture du CV par l’IA…', 'cv-elsewhere-form': 'Lecture et réévaluation…',
   'cv-text-form': 'Mise en page…', 'photo-upload-form': 'Préparation de la photo…', 'release-form': 'L’agent reprend…', 'answer-form': 'Envoi de ta réponse…', 'type-form': 'Saisie…',
+  'letter-example-form': 'Enregistrement…', 'letter-generate-form': 'Rédaction…', 'letter-feedback-form': 'Analyse du retour…', 'letter-prompt-form': 'Enregistrement…',
 };
 
 document.addEventListener('submit', async event => {
@@ -372,6 +437,24 @@ document.addEventListener('submit', async event => {
   const label = SUBMIT_LABELS[form.id] || (form.classList.contains('cv-edit-form') ? 'Enregistrement…' : form.classList.contains('cv-generate-form') ? 'Lancement de la génération…' : null);
   const restore = busy(button, label);
   try {
+    if (form.id === 'letter-example-form') {
+      await api('/api/letter-examples', { method: 'POST', body: { title: data.title, context: data.context, text: data.text } });
+      toast('Exemple ajouté à ta bibliothèque.'); return go('letters');
+    }
+    if (form.id === 'letter-generate-form') {
+      const exampleIds = new FormData(form).getAll('exampleIds');
+      if (exampleIds.length > 5) throw new Error('Choisis au maximum 5 exemples.');
+      const letter = await api('/api/letters', { method: 'POST', timeout: 150000, body: { applicationId: data.applicationId || null, title: data.title, company: data.company, description: data.description, instructions: data.instructions, exampleIds } });
+      selectedLetterId = letter.id; toast('Lettre créée. Lis-la et donne ton retour.'); return go('letters');
+    }
+    if (form.id === 'letter-feedback-form') {
+      const result = await api(`/api/letters/${form.dataset.letter}/feedback`, { method: 'POST', timeout: 150000, body: { text: data.text, global: data.global === 'on' } });
+      selectedLetterId = result.letter.id; toast(result.prompt ? `Retour enregistré et prompt global mis à jour en version ${result.prompt.version}.` : 'Retour enregistré pour cette lettre.'); return go('letters');
+    }
+    if (form.id === 'letter-prompt-form') {
+      await api('/api/letter-prompt', { method: 'POST', body: { markdown: data.markdown, reason: data.reason, baseVersion: lettersData.prompt.version } });
+      historicalPrompt = null; toast('Nouvelle version du prompt global enregistrée.'); return go('letters');
+    }
     if (form.id === 'login-form') {
       setLoading(1);
       const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }).finally(() => setLoading(-1));

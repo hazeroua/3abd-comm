@@ -1,5 +1,11 @@
 # Lettres de motivation : bibliothèque et apprentissage des retours
 
+## État de la première mise en œuvre
+
+La rubrique « Mes lettres » permet d'enregistrer des exemples textuels, de générer une lettre depuis une offre déjà lue ou une description saisie, de consulter toutes les versions IA et de donner des retours. Une case explicite décide si un retour enrichit le prompt global ; un retour local reste seulement lié à sa lettre. La génération prend les faits des fiches de CV **confirmées**. Une révision conserve le texte précédent et ses retours. Le Markdown global est modifiable et téléchargeable ; chaque enregistrement et chaque restauration créent une nouvelle version, avec un journal intégré et une copie intégrale dans l'historique.
+
+Cette bibliothèque n'attache pas encore la lettre à un formulaire de portail : l'intégration de la lettre exacte dans la revue et l'envoi du dossier reste une étape distincte. La rubrique actuelle utilise le stockage JSON du prototype mono-utilisateur.
+
 ## Demande de l'étudiant porteur du projet (12 décembre 2026)
 
 La prochaine étape de 3abd est un système pour les lettres de motivation. L'étudiant doit pouvoir donner une bibliothèque de lettres d'exemple et retrouver la liste des lettres écrites par l'IA. Il peut faire des retours sur chaque lettre produite. Ces retours alimentent un **prompt global**, lisible et modifiable directement par l'étudiant. Le document Markdown global conserve **toutes ses versions** et une **analyse globale de l'évolution de la réflexion**, afin que l'IA comprenne les préférences construites au fil des échanges.

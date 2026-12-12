@@ -11,6 +11,9 @@ export function createStore(dataDir) {
   }
   if (!Array.isArray(state.applications)) state.applications = [];
   if (!Array.isArray(state.cvs)) state.cvs = [];
+  if (!Array.isArray(state.letterExamples)) state.letterExamples = [];
+  if (!Array.isArray(state.letters)) state.letters = [];
+  if (!Array.isArray(state.letterPromptVersions)) state.letterPromptVersions = [];
 
   function persist() {
     const temp = `${file}.tmp`;
@@ -39,6 +42,13 @@ export function createStore(dataDir) {
     // Copie figée du CV d'un dossier : ce qui est envoyé ne change plus.
     freezeCv(appId, cvId) { const target = join(dataDir, 'cv-figes', `${appId}.pdf`); copyFileSync(join(dataDir, 'cvs', `${cvId}.pdf`), target); return target; },
     frozenCvPath: appId => join(dataDir, 'cv-figes', `${String(appId).replace(/[^\w-]/g, '')}.pdf`),
+    letterExamples: () => state.letterExamples,
+    letters: () => state.letters,
+    letterPromptVersions: () => state.letterPromptVersions,
+    addLetterExample(item) { state.letterExamples.push(item); persist(); return item; },
+    removeLetterExample(id) { state.letterExamples = state.letterExamples.filter(item => item.id !== id); persist(); },
+    addLetter(item) { state.letters.push(item); persist(); return item; },
+    addLetterPromptVersion(item) { state.letterPromptVersions.push(item); persist(); return item; },
   };
 }
 
