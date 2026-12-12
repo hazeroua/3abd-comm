@@ -26,19 +26,58 @@ const hhmm = iso => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit',
 const heading = (kicker, h, lead) => `<div class="page-heading"><p class="eyebrow">${safe(kicker)}</p><h1 class="page-title">${safe(h)}</h1>${lead ? `<p class="lead">${safe(lead)}</p>` : ''}</div>`;
 const back = () => `<button type="button" class="back-link" data-nav="applications">← Mes candidatures</button>`;
 
+// ——— Retour visuel : barre de chargement, messages, boutons occupés ———
+let pendingRequests = 0;
+function setLoading(delta) {
+  pendingRequests = Math.max(0, pendingRequests + delta);
+  document.body.classList.toggle('is-loading', pendingRequests > 0);
+}
 async function api(path, options = {}) {
-  const response = await fetch(path, { headers: { 'content-type': 'application/json' }, ...options, body: options.body ? JSON.stringify(options.body) : undefined });
-  if (response.status === 401) { loginNeeded = true; render(); throw new Error('login'); }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(data.error || 'Erreur'), { status: response.status });
-  return data;
+  const silent = Boolean(options.silent);
+  if (!silent) setLoading(1);
+  try {
+    let response;
+    try {
+      response = await fetch(path, { headers: { 'content-type': 'application/json' }, ...options, body: options.body ? JSON.stringify(options.body) : undefined, signal: options.signal || AbortSignal.timeout(options.timeout || 60000) });
+    } catch (error) {
+      throw new Error(error.name === 'TimeoutError' ? 'Le serveur met trop de temps à répondre. Réessaie.' : 'Connexion impossible. Vérifie ta connexion internet.');
+    }
+    if (response.status === 401) { loginNeeded = true; render(); throw new Error('login'); }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(data.error || 'Une erreur est survenue.'), { status: response.status });
+    return data;
+  } finally { if (!silent) setLoading(-1); }
 }
 
-async function refreshList() { list = await api('/api/applications'); }
-async function refreshCurrent() { if (currentId) current = await api(`/api/applications/${currentId}`); }
+function toast(message, kind = 'success', duration = 4200) {
+  let stack = document.getElementById('toasts');
+  if (!stack) { stack = Object.assign(document.createElement('div'), { id: 'toasts', className: 'toast-stack' }); stack.setAttribute('aria-live', 'polite'); document.body.append(stack); }
+  const icon = { success: '✓', error: '!', info: 'i' }[kind] || 'i';
+  const el = document.createElement('div');
+  el.className = `toast toast-${kind}`; el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  el.innerHTML = `<span class="toast-icon">${icon}</span><span class="toast-text">${safe(message)}</span><button class="toast-close" aria-label="Fermer">×</button>`;
+  const close = () => { el.classList.add('toast-out'); setTimeout(() => el.remove(), 250); };
+  el.querySelector('.toast-close').onclick = close;
+  stack.append(el);
+  requestAnimationFrame(() => el.classList.add('toast-in'));
+  setTimeout(close, kind === 'error' ? duration + 3000 : duration);
+}
+
+// Met un bouton en état « en cours » ; renvoie la fonction qui le rétablit.
+function busy(button, label) {
+  if (!button) return () => {};
+  const html = button.innerHTML;
+  button.disabled = true; button.classList.add('is-busy'); button.setAttribute('aria-busy', 'true');
+  button.innerHTML = `<span class="spinner"></span> ${safe(label || button.textContent.trim())}`;
+  return () => { if (!button.isConnected) return; button.disabled = false; button.classList.remove('is-busy'); button.removeAttribute('aria-busy'); button.innerHTML = html; };
+}
+const fail = error => { if (error?.message !== 'login') toast(error.message, 'error'); };
+
+async function refreshList() { list = await api('/api/applications', { silent: true }); }
+async function refreshCurrent() { if (currentId) current = await api(`/api/applications/${currentId}`, { silent: true }); }
 async function refreshHealth() {
   try {
-    const h = await api('/api/health');
+    const h = await api('/api/health', { silent: true });
     const el = document.getElementById('health');
     el.innerHTML = `<span class="health-dot ${h.gateway.ok ? 'ok' : 'ko'}"></span><span>${h.gateway.ok ? (h.busy ? 'Agent au travail' : 'Agent connecté') : 'Agent indisponible'}</span>`;
     el.title = h.gateway.ok ? '' : h.gateway.reason;
@@ -79,7 +118,7 @@ function renderList(kicker, h, items) {
 }
 
 function timeline(item) {
-  const events = [...item.events].reverse().slice(0, 40);
+  const events = [...(item.events || [])].reverse().slice(0, 40);
   return `<div class="timeline-slot">${events.map(e => `<div class="step-line ${e.kind}"><time>${hhmm(e.at)}</time><span>${e.kind === 'step' ? '→ ' : ''}${safe(e.text)}</span></div>`).join('')}</div>`;
 }
 const vncSrc = viewOnly => `/vnc/vnc_lite.html?path=vnc/websockify&scale=true&reconnect=true${viewOnly ? '&view_only=1' : ''}`;
@@ -213,9 +252,24 @@ function renderApplication(item) {
 
 async function go(next, id) {
   view = next; formError = '';
-  if (id) currentId = id;
-  try { await refreshList(); if (view === 'application') await refreshCurrent(); if (view === 'cvs' || view === 'application') cvs = await api('/api/cvs'); } catch {}
-  render(); window.scrollTo(0, 0);
+  if (id && id !== currentId) { currentId = id; current = null; } // le résumé de la liste ne suffit pas : squelette en attendant
+  // Affichage immédiat avec ce qu'on a déjà, puis mise à jour dès que le serveur répond.
+  if (view !== 'application' || current) render(); else appRoot.innerHTML = skeleton();
+  window.scrollTo(0, 0);
+  try {
+    const [nextList, nextCurrent, nextCvs] = await Promise.all([
+      api('/api/applications'),
+      view === 'application' && currentId ? api(`/api/applications/${currentId}`) : null,
+      view === 'cvs' || view === 'application' ? api('/api/cvs') : null,
+    ]);
+    list = nextList; if (nextCurrent) current = nextCurrent; if (nextCvs) cvs = nextCvs;
+    for (const item of list) if (!lastStatus.has(item.id)) lastStatus.set(item.id, item.status);
+  } catch (error) { fail(error); }
+  const typing = document.activeElement && ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName) && appRoot.contains(document.activeElement);
+  if (!typing) render();
+}
+function skeleton() {
+  return `<div class="skeleton"><div class="sk sk-line w30"></div><div class="sk sk-title"></div><div class="grid-2" style="margin-top:28px"><div class="sk sk-card"></div><div class="sk sk-card"></div></div></div>`;
 }
 
 async function control(body, label) {
@@ -241,13 +295,21 @@ document.addEventListener('click', async event => {
   if (cvEdit) { editingCv = cvEdit.dataset.cvEdit; return render(); }
   if (event.target.closest('[data-cv-cancel]')) { editingCv = null; return render(); }
   const cvDelete = event.target.closest('[data-cv-delete]');
-  if (cvDelete) { try { await api(`/api/cvs/${cvDelete.dataset.cvDelete}/delete`, { method: 'POST', body: {} }); } catch (error) { flash = error.message; } return go('cvs'); }
+  if (cvDelete) {
+    const restore = busy(cvDelete, 'Retrait…');
+    try { await api(`/api/cvs/${cvDelete.dataset.cvDelete}/delete`, { method: 'POST', body: {} }); toast('CV retiré de ta bibliothèque.'); }
+    catch (error) { restore(); return fail(error); }
+    return go('cvs');
+  }
   const cvAction = event.target.closest('[data-cv-action]');
   if (cvAction) {
-    cvAction.disabled = true;
     const action = cvAction.dataset.cvAction;
     const body = action === 'use' ? { action: 'use', cvId: cvAction.dataset.cvId } : action === 'use-selected' ? { action: 'use', cvId: document.getElementById('cv-choice').value } : { action };
-    try { await api(`/api/applications/${currentId}/cv`, { method: 'POST', body }); flash = ''; } catch (error) { flash = error.message; }
+    const restore = busy(cvAction, action === 'skip' ? 'On continue…' : 'Préparation…');
+    try {
+      current = await api(`/api/applications/${currentId}/cv`, { method: 'POST', body });
+      toast(action === 'skip' ? 'Tu continues sans CV. L’agent reprend.' : 'CV choisi. L’agent reprend la candidature.');
+    } catch (error) { restore(); return fail(error); }
     return go('application');
   }
   const key = event.target.closest('[data-key]');
@@ -259,92 +321,123 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const action = button.dataset.action;
-  if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; return; }
+  if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; toast('Lien du formulaire de test ajouté.', 'info', 2500); return; }
   if (action === 'hide-modal') { const m = document.getElementById('vnc-modal'); if (m) m.hidden = true; return; }
   if (action === 'open-modal') { const m = document.getElementById('vnc-modal'); if (m) m.hidden = false; return; }
-  if (action === 'take') {
-    button.disabled = true;
-    try { current = await api(`/api/applications/${currentId}/control`, { method: 'POST', body: { op: 'take' } }); flash = ''; } catch (error) { flash = error.message; }
-    return go('application');
-  }
-  if (['approve', 'relaunch', 'stop', 'resume'].includes(action)) {
-    button.disabled = true;
-    try {
-      current = await api(`/api/applications/${currentId}/${action}`, { method: 'POST', body: action === 'approve' ? { reportHash: current.reportHash } : {} });
-      flash = '';
-    } catch (error) { flash = error.message; }
-    await go('application');
-  }
+  const ACTIONS = {
+    take: { path: 'control', body: () => ({ op: 'take' }), label: 'Prise de main…', done: 'Tu as la main sur le navigateur de l’agent.' },
+    stop: { path: 'stop', body: () => ({}), label: 'Arrêt…', done: 'Arrêt demandé. Rien n’a été envoyé.', kind: 'info' },
+    resume: { path: 'resume', body: () => ({}), label: 'Reprise…', done: 'L’agent reprend où il en était.' },
+    relaunch: { path: 'relaunch', body: () => ({}), label: 'Relance…', done: 'Dossier relancé depuis le début.' },
+    approve: { path: 'approve', body: () => ({ reportHash: current.reportHash }), label: 'Validation…', done: 'Dossier validé : l’agent envoie une seule fois.' },
+  };
+  const spec = ACTIONS[action];
+  if (!spec) return;
+  const restore = busy(button, spec.label);
+  try {
+    current = await api(`/api/applications/${currentId}/${spec.path}`, { method: 'POST', body: spec.body() });
+    flash = ''; toast(spec.done, spec.kind || 'success');
+  } catch (error) { restore(); return fail(error); }
+  return go('application');
 });
 
 document.addEventListener('change', event => {
   if (event.target.id === 'show-text') { const input = document.getElementById('type-text'); if (input) input.type = event.target.checked ? 'text' : 'password'; }
 });
 
+const SUBMIT_LABELS = {
+  'login-form': 'Connexion…', 'offer-form': 'Lancement de l’agent…', 'cv-upload-form': 'Lecture du CV par l’IA…', 'cv-elsewhere-form': 'Lecture et réévaluation…',
+  'cv-text-form': 'Mise en page…', 'release-form': 'L’agent reprend…', 'answer-form': 'Envoi de ta réponse…', 'type-form': 'Saisie…',
+};
+
 document.addEventListener('submit', async event => {
   event.preventDefault();
-  const data = Object.fromEntries(new FormData(event.target));
-  const button = event.target.querySelector('button[type=submit]');
-  if (button) button.disabled = true;
+  const form = event.target;
+  const data = Object.fromEntries(new FormData(form));
+  const button = form.querySelector('button[type=submit]');
+  const label = SUBMIT_LABELS[form.id] || (form.classList.contains('cv-edit-form') ? 'Enregistrement…' : form.classList.contains('cv-generate-form') ? 'Lancement de la génération…' : null);
+  const restore = busy(button, label);
   try {
-    if (event.target.id === 'login-form') {
-      const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
-      if (!response.ok) { formError = 'Mot de passe incorrect.'; render(); return; }
-      loginNeeded = false; formError = ''; await boot(); return go('new');
+    if (form.id === 'login-form') {
+      setLoading(1);
+      const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }).finally(() => setLoading(-1));
+      if (!response.ok) { restore(); formError = 'Mot de passe incorrect.'; render(); return; }
+      loginNeeded = false; formError = ''; await boot(); toast('Bienvenue sur 3abd.'); return go('new');
     }
-    if (event.target.id === 'offer-form') {
+    if (form.id === 'offer-form') {
       const created = await api('/api/applications', { method: 'POST', body: { url: data.url } });
-      flash = created.existed ? 'Cette offre a déjà un dossier : 3abd le rouvre au lieu d’en créer un second.' : '';
-      return go('application', created.id);
+      if (created.existed) toast('Cette offre a déjà un dossier : 3abd le rouvre au lieu d’en créer un second.', 'info', 6000);
+      else toast('Candidature lancée : l’agent ouvre l’offre.');
+      current = created; return go('application', created.id);
     }
-    if (event.target.id === 'cv-upload-form' || event.target.id === 'cv-elsewhere-form') {
-      const file = event.target.querySelector('input[type=file]').files[0];
-      if (!file) return;
-      if (button) button.innerHTML = '<span class="spinner"></span> Lecture du CV…';
-      const added = await api('/api/cvs', { method: 'POST', body: { nom: data.nom || file.name.replace(/\.pdf$/i, ''), data: await fileToBase64(file) } });
-      if (event.target.id === 'cv-elsewhere-form') { await api(`/api/applications/${currentId}/cv`, { method: 'POST', body: { action: 'reevaluate' } }); return go('application'); }
-      editingCv = added.id; flash = '';
-      return go('cvs');
+    if (form.id === 'cv-upload-form' || form.id === 'cv-elsewhere-form') {
+      const file = form.querySelector('input[type=file]').files[0];
+      if (!file) { restore(); return toast('Choisis d’abord un fichier PDF.', 'error'); }
+      if (file.size > 5 * 1024 * 1024) { restore(); return toast('Ce PDF dépasse 5 Mo.', 'error'); }
+      const added = await api('/api/cvs', { method: 'POST', timeout: 150000, body: { nom: data.nom || file.name.replace(/\.pdf$/i, ''), data: await fileToBase64(file) } });
+      if (form.id === 'cv-elsewhere-form') {
+        await api(`/api/applications/${currentId}/cv`, { method: 'POST', timeout: 150000, body: { action: 'reevaluate' } });
+        toast('CV ajouté et réévalué pour cette offre.'); return go('application');
+      }
+      editingCv = added.id; toast(added.fiche ? 'CV ajouté. Vérifie sa fiche puis enregistre-la.' : 'CV ajouté.'); return go('cvs');
     }
-    if (event.target.id === 'cv-text-form') {
-      if (button) button.innerHTML = '<span class="spinner"></span> Mise en page…';
-      const added = await api('/api/cvs', { method: 'POST', body: { nom: data.nom, texte: data.texte } });
-      editingCv = added.id; return go('cvs');
+    if (form.id === 'cv-text-form') {
+      const added = await api('/api/cvs', { method: 'POST', timeout: 150000, body: { nom: data.nom, texte: data.texte } });
+      editingCv = added.id; toast('CV mis en page et ajouté. Vérifie sa fiche.'); return go('cvs');
     }
-    if (event.target.classList.contains('cv-edit-form')) {
-      await api(`/api/cvs/${event.target.dataset.cv}`, { method: 'POST', body: { nom: data.nom, fiche: { titre: data.titre, resume: data.resume, postes_vises: data.postes_vises, competences: data.competences, langue: data.langue } } });
-      editingCv = null; return go('cvs');
+    if (form.classList.contains('cv-edit-form')) {
+      await api(`/api/cvs/${form.dataset.cv}`, { method: 'POST', body: { nom: data.nom, fiche: { titre: data.titre, resume: data.resume, postes_vises: data.postes_vises, competences: data.competences, langue: data.langue } } });
+      editingCv = null; toast('Fiche enregistrée.'); return go('cvs');
     }
-    if (event.target.classList.contains('cv-generate-form')) {
-      await api(`/api/applications/${currentId}/cv`, { method: 'POST', body: { action: 'generate', instructions: data.instructions } });
-      return go('application');
+    if (form.classList.contains('cv-generate-form')) {
+      current = await api(`/api/applications/${currentId}/cv`, { method: 'POST', body: { action: 'generate', instructions: data.instructions } });
+      toast('Génération lancée : ton CV adapté arrive dans quelques secondes.', 'info'); return go('application');
     }
-    if (event.target.id === 'type-form') {
+    if (form.id === 'type-form') {
       const input = document.getElementById('type-text');
       await control({ op: 'text', text: input.value }, 'Saisie');
-      input.value = '';
-      return;
+      input.value = ''; restore(); return;
     }
-    if (event.target.id === 'release-form') {
-      await api(`/api/applications/${currentId}/control`, { method: 'POST', body: { op: 'release', note: data.note } });
-      return go('application');
+    if (form.id === 'release-form') {
+      current = await api(`/api/applications/${currentId}/control`, { method: 'POST', body: { op: 'release', note: data.note } });
+      toast('Tu as rendu la main : l’agent reprend.'); return go('application');
     }
-    if (event.target.id === 'answer-form') {
-      await api(`/api/applications/${currentId}/answer`, { method: 'POST', body: { text: data.text } });
-      return go('application');
+    if (form.id === 'answer-form') {
+      current = await api(`/api/applications/${currentId}/answer`, { method: 'POST', body: { text: data.text } });
+      toast('Réponse transmise : l’agent reprend.'); return go('application');
     }
+    restore();
   } catch (error) {
+    restore();
     if (error.message === 'login') return;
-    formError = error.message; flash = ['answer-form', 'cv-elsewhere-form'].includes(event.target.id) || event.target.classList.contains('cv-generate-form') ? error.message : flash; render();
-  } finally { if (button) button.disabled = false; }
+    fail(error);
+  }
 });
+
+// Annonce les changements d'état importants des dossiers (venant de l'agent).
+const lastStatus = new Map();
+const STATUS_TOASTS = {
+  review: ['Dossier prêt à relire', 'success'], action: ['L’agent a besoin de toi', 'info'], cv: ['CV à revoir avant de continuer', 'info'],
+  confirmed: ['Candidature confirmée par le portail', 'success'], uncertain: ['Envoi incertain : vérifie le portail', 'error'],
+  failed: ['Candidature impossible', 'error'], interrupted: ['L’agent s’est arrêté sur une erreur', 'error'],
+};
+function announceChanges(items) {
+  for (const item of items) {
+    const before = lastStatus.get(item.id);
+    if (before && before !== item.status && STATUS_TOASTS[item.status]) {
+      const [text, kind] = STATUS_TOASTS[item.status];
+      toast(`${text} · ${item.offre?.intitule || host(item.url)}`, kind, 6000);
+    }
+    lastStatus.set(item.id, item.status);
+  }
+}
 
 function connectStream() {
   const source = new EventSource('/api/stream');
   let pending = null;
   source.onmessage = async message => {
     const { id, kind } = JSON.parse(message.data);
-    if (id === 'cvs') { if (view === 'cvs' && !editingCv) { try { cvs = await api('/api/cvs'); render(); } catch {} } return; }
+    if (id === 'cvs') { if (view === 'cvs' && !editingCv) { try { cvs = await api('/api/cvs', { silent: true }); render(); } catch {} } return; }
     if (kind === 'capture') {
       if (view === 'application' && id === currentId) loadLiveShot();
       return;
@@ -353,7 +446,7 @@ function connectStream() {
     pending = setTimeout(async () => {
       const before = current?.status;
       const typing = document.activeElement && ['TEXTAREA', 'INPUT', 'IFRAME'].includes(document.activeElement.tagName);
-      try { await refreshList(); if (view === 'application' && id === currentId) await refreshCurrent(); } catch { return; }
+      try { const before = list; await refreshList(); if (before.length || lastStatus.size) announceChanges(list); else list.forEach(i => lastStatus.set(i.id, i.status)); if (view === 'application' && id === currentId) await refreshCurrent(); } catch { return; }
       const keepFrame = vnc && view === 'application' && id === currentId && before === current?.status && document.querySelector('iframe.vnc-frame, iframe.vnc-frame-full');
       if (keepFrame) { document.querySelectorAll('.timeline-slot').forEach(slot => { slot.outerHTML = timeline(current); }); }
       else if (!typing) render(); else { const badge = document.getElementById('review-count'); if (badge) { const c = list.filter(i => ['review', 'action'].includes(i.status)).length; badge.textContent = c; badge.hidden = !c; } }
