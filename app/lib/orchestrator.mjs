@@ -9,7 +9,7 @@ import { canonicalUrl } from './store.mjs';
 
 const ACTIVE = new Set(['running', 'sending']);
 
-export function createOrchestrator({ store, gateway, profile, cvService = null, browserFiles = null, photoService = null, captureEveryMs = 4000, resizeOnControl = true, log = console.log }) {
+export function createOrchestrator({ store, gateway, profile, cvService = null, browserFiles = null, photoService = null, credits = null, captureEveryMs = 4000, resizeOnControl = true, log = console.log }) {
   const listeners = new Set();
   const live = new Map(); // id -> { capture, narration }
   const queue = [];
@@ -24,6 +24,18 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   }
   function setStatus(item, status) { item.status = status; item.updatedAt = now(); store.save(); notify(item); }
   function hashReport(report) { return createHash('sha256').update(JSON.stringify(report)).digest('hex').slice(0, 16); }
+  function reserveNavigation(item) {
+    if (!credits || item.creditNavigationKey) return;
+    const key = `navigation:${item.id}:${randomUUID()}`;
+    credits.reserve(key, 190, 'Navigation de l’offre par OpenClaw', 'navigation');
+    item.creditNavigationKey = key; item.creditMaxMicroUsd = 1_200_000; item.creditExtras = [];
+    store.save();
+  }
+  function settleNavigation(item, success) {
+    if (!credits || !item.creditNavigationKey) return;
+    for (const key of [item.creditNavigationKey, ...(item.creditExtras || [])]) success ? credits.capture(key) : credits.release(key);
+    item.creditNavigationKey = null; item.creditExtras = []; store.save();
+  }
 
   // Au démarrage : une exécution coupée n'est jamais relancée automatiquement.
   for (const item of store.all()) {
@@ -40,6 +52,10 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
       item.result = { statut: 'incertain', confirmation: '', note: "Le serveur a redémarré pendant l'envoi : impossible de savoir si le clic a abouti." };
       item.events.push({ at: now(), kind: 'error', text: "Envoi incertain : redémarrage pendant l'envoi. Aucune nouvelle tentative automatique." });
     }
+    if (item.status === 'interrupted') settleNavigation(item, false);
+    // Le dossier prêt a déjà été produit : terminer le débit si le serveur s'est
+    // arrêté entre la sauvegarde du statut et le règlement de la réservation.
+    if (['review', 'uncertain', 'confirmed', 'submitted'].includes(item.status)) settleNavigation(item, true);
   }
   store.save();
 
@@ -47,11 +63,14 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     const canonical = canonicalUrl(url);
     const existing = store.findByUrl(canonical);
     if (existing) return { item: existing, existed: true };
-    const item = store.add({
-      id: randomUUID(), url, canonicalUrl: canonical, createdAt: now(), updatedAt: now(),
+    const id = randomUUID();
+    const item = {
+      id, url, canonicalUrl: canonical, createdAt: now(), updatedAt: now(),
       status: 'queued', offre: null, events: [], responseId: null, pendingCall: null,
       report: null, action: null, result: null, captures: [], submitAttempted: false,
-    });
+    };
+    reserveNavigation(item);
+    store.add(item);
     event(item, 'info', 'Dossier créé. En attente de l’agent.');
     enqueue(item.id, signal => runFill(item, signal));
     return { item, existed: false };
@@ -67,19 +86,25 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     const { id, job } = queue.shift();
     running = { id, controller: new AbortController(), stoppedByUser: false, takeover: false };
     const timer = setInterval(() => refreshCapture(id), captureEveryMs);
-    try { await job(running.controller.signal); } catch (error) {
+    try { await (credits ? credits.run(store.get(id)?.creditNavigationKey || `application:${id}`, () => job(running.controller.signal)) : job(running.controller.signal)); } catch (error) {
       const item = store.get(id);
       log(`[3abd] dossier ${id} : ${error.message}`);
       if (running.takeover && item && item.status !== 'sending') {
         await enterControl(item);
       } else if (running.stoppedByUser && item && item.status !== 'sending') {
+        settleNavigation(item, false);
         setStatus(item, 'paused');
         event(item, 'info', "Agent arrêté à ta demande. Rien n'a été envoyé. Tu peux reprendre ou recommencer.");
+      } else if (error.code === 'CREDIT_BUDGET' && item) {
+        item.creditBudgetReached = true;
+        setStatus(item, 'paused');
+        event(item, 'info', 'Budget de navigation atteint. Aucun crédit supplémentaire ne sera utilisé sans ton choix.');
       } else if (item && item.status === 'sending') {
         item.result = { statut: 'incertain', confirmation: '', note: "Erreur pendant l'envoi : impossible de savoir si le clic a abouti." };
         setStatus(item, 'uncertain');
         event(item, 'error', 'Envoi incertain : erreur pendant l’envoi. Aucune nouvelle tentative automatique.');
       } else if (item) {
+        settleNavigation(item, false);
         setStatus(item, 'interrupted');
         event(item, 'error', `L'agent s'est arrêté sur une erreur : ${error.message}`);
       }
@@ -101,6 +126,7 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     const waiting = queue.findIndex(entry => entry.id === id);
     if (waiting >= 0) {
       queue.splice(waiting, 1);
+      settleNavigation(item, false);
       setStatus(item, 'paused');
       event(item, 'info', "Agent arrêté à ta demande avant de démarrer. Rien n'a été envoyé.");
       return { item };
@@ -114,12 +140,32 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     return { error: "L'agent ne travaille pas sur ce dossier en ce moment." };
   }
 
+  function cancel(id) {
+    const item = store.get(id);
+    if (!item) return { error: 'Dossier introuvable.' };
+    if (item.submitAttempted) return { error: 'Un envoi a déjà été tenté.' };
+    if (['running', 'queued'].includes(item.status)) return stop(id);
+    if (!['action', 'cv', 'paused', 'interrupted', 'failed'].includes(item.status)) return { error: 'Ce dossier ne peut pas être interrompu maintenant.' };
+    settleNavigation(item, false);
+    item.creditBudgetReached = false;
+    setStatus(item, 'paused');
+    event(item, 'info', 'Travail interrompu. Les crédits encore réservés ont été libérés.');
+    return { item };
+  }
+
   const RESUME = "Reprends là où tu t'es arrêté. Observe d'abord la page actuelle (snapshot), puis continue le remplissage avec le profil, une action à la fois. Mêmes règles : aucun envoi, appelle dossier_pret à la fin.";
 
   function resume(id) {
     const item = store.get(id);
     if (!item || item.status !== 'paused') return { error: "Ce dossier n'est pas en pause." };
     if (item.submitAttempted) return { error: 'Un envoi a déjà été tenté pour ce dossier.' };
+    try {
+      if (item.creditBudgetReached && credits) {
+        const key = `navigation-extra:${item.id}:${randomUUID()}`;
+        credits.reserve(key, 100, 'Poursuite de la navigation', 'navigation-extra');
+        item.creditExtras.push(key); item.creditMaxMicroUsd += 500_000; item.creditBudgetReached = false; store.save();
+      } else reserveNavigation(item);
+    } catch (error) { return { error: error.message, missing: error.missing }; }
     setStatus(item, 'queued');
     event(item, 'info', 'Reprise demandée.');
     // Reprise dans la même session (même « user ») : l'agent garde son historique et son onglet.
@@ -151,6 +197,9 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   }
 
   async function turn(item, input, signal, continueResponse = true) {
+    if (credits && item.creditNavigationKey && credits.operationUsage(item.creditNavigationKey).microUsd >= (item.creditMaxMicroUsd || 1_200_000)) {
+      const error = new Error('Budget de navigation atteint.'); error.code = 'CREDIT_BUDGET'; throw error;
+    }
     let pending = '';
     const result = await gateway.runTurn({
       user: `3abd:${item.session || item.id}`, instructions: INSTRUCTIONS, tools: TOOLS, input, signal,
@@ -278,17 +327,22 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
       const verifiedCvs = store.cvs().filter(cv => cv.ficheValidee && cv.fiche?.faits?.length);
       if (!verifiedCvs.length) return { error: 'Vérifie d’abord la fiche et les faits d’au moins un CV dans « Mes CV ».' };
       if (item.cv?.generation === 'en_cours') return { error: 'Une génération est déjà en cours.' };
+      const creditKey = `cv-adapte:${item.id}:${randomUUID()}`;
+      try { credits?.reserve(creditKey, 20, 'CV adapté à l’offre', 'cv-adapte'); }
+      catch (error) { return { error: error.message, missing: error.missing }; }
       item.cv = { ...(item.cv || {}), generation: 'en_cours', erreurGeneration: null };
       event(item, 'info', 'Génération d’un CV adapté à l’offre…'); store.save(); notify(item);
       (async () => {
         try {
-          const content = await cvService.generate({ offre: item.offre, cvs: verifiedCvs, verdict: item.cv?.verdict, instructions: String(body.instructions || '').slice(0, 800) });
+          const content = await (credits ? credits.run(creditKey, () => cvService.generate({ offre: item.offre, cvs: verifiedCvs, verdict: item.cv?.verdict, instructions: String(body.instructions || '').slice(0, 800) })) : cvService.generate({ offre: item.offre, cvs: verifiedCvs, verdict: item.cv?.verdict, instructions: String(body.instructions || '').slice(0, 800) }));
           const photo = body.avecPhoto && photoService ? photoService.read(body.photoVariante === 'processed' ? 'processed' : 'original') : null;
           if (body.avecPhoto && !photo) throw new Error('Photo introuvable : ajoute-la dans « Mes CV » ou génère sans photo.');
           const cv = await addGeneratedCv(content, item.offre, photo);
           item.cv = { ...item.cv, generation: 'fini', proposition: { cvId: cv.id, nonInclus: content.non_inclus || [] } };
+          credits?.capture(creditKey);
           event(item, 'info', `CV généré : « ${cv.nom} ». Aperçu disponible.`);
         } catch (error) {
+          credits?.release(creditKey);
           item.cv = { ...item.cv, generation: 'erreur', erreurGeneration: error.message };
           event(item, 'error', `Génération impossible : ${error.message}`);
         }
@@ -337,6 +391,7 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
       if (call.args.offre) item.offre = call.args.offre;
       await keepCapture(item, 'formulaire-rempli');
       setStatus(item, 'review');
+      settleNavigation(item, true);
       event(item, 'info', 'Formulaire rempli. Dossier prêt à relire, rien n’a été envoyé.');
     } else if (call.name === 'action_requise') {
       item.action = call.args;
@@ -344,6 +399,7 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
       setStatus(item, 'action');
       event(item, 'info', `Action requise : ${call.args.message}`);
     } else if (call.name === 'echec') {
+      settleNavigation(item, false);
       item.result = { statut: 'echec', raison: call.args.raison };
       setStatus(item, 'failed');
       event(item, 'error', `Candidature impossible : ${call.args.raison}`);
@@ -468,6 +524,9 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     const item = store.get(id);
     if (!item || !['interrupted', 'failed', 'paused'].includes(item.status)) return { error: 'Ce dossier ne peut pas être relancé.' };
     if (item.submitAttempted) return { error: 'Un envoi a déjà été tenté pour ce dossier : pas de relance automatique.' };
+    settleNavigation(item, false);
+    try { reserveNavigation(item); } catch (error) { return { error: error.message, missing: error.missing }; }
+    item.creditBudgetReached = false;
     item.responseId = null; item.pendingCall = null; item.report = null; item.result = null; item.cv = null;
     item.session = `${item.id}-${Date.now()}`; // nouvelle session : l'agent repart de zéro
     setStatus(item, 'queued');
@@ -497,7 +556,7 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   }
 
   return {
-    create, answer, approve, relaunch, stop, resume, takeControl, controlAction, releaseControl,
+    create, answer, approve, relaunch, stop, cancel, resume, takeControl, controlAction, releaseControl,
     cvDecision, addCvFromPdf, addCvFromText, notifyAll: () => { for (const listener of listeners) listener('cvs'); },
     capture: id => live.get(id)?.capture || null,
     // Capture à la demande (page ouverte, agent à l'arrêt), au plus une toutes les 2 secondes.

@@ -3,7 +3,7 @@
 // l'utilisation forcée d'un outil (tool_choice « tool » ou « any »).
 // Fournisseur Anthropic pour l'instant ; modèle configurable.
 
-export function createLlm({ apiKey, model = 'claude-sonnet-5-5', baseUrl = 'https://api.anthropic.com', fetchImpl = fetch, maxTokens = 4000 }) {
+export function createLlm({ apiKey, model = 'claude-sonnet-5-5', baseUrl = 'https://api.anthropic.com', fetchImpl = fetch, maxTokens = 4000, onUsage = null }) {
   const enabled = Boolean(apiKey);
 
   // content : texte ou blocs (dont { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }).
@@ -20,6 +20,7 @@ export function createLlm({ apiKey, model = 'claude-sonnet-5-5', baseUrl = 'http
       }),
     });
     const data = await response.json().catch(() => ({}));
+    onUsage?.({ id: data.id, model: data.model || model, usage: data.usage || null, source: 'anthropic-direct' });
     if (!response.ok) throw new Error(`Modèle : HTTP ${response.status} ${data?.error?.message || ''}`.trim());
     if (data.stop_reason === 'refusal') throw new Error('Modèle : demande refusée.');
     if (data.stop_reason === 'max_tokens') throw new Error('Modèle : réponse trop longue, coupée.');
