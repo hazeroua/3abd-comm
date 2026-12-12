@@ -20,7 +20,7 @@ stateDiagram-v2
 |---|---|---|
 | Profil factuel | Études, expériences, compétences réelles, langues, mobilité, dates, rythme d'alternance et types de postes visés. L'agent relève les manques ; l'étudiant corrige. | Les faits employés sont confirmés. |
 | CV de référence | Import d'un CV ou création depuis le profil ; propositions de structure et de formulation ; aperçu du rendu ; corrections successives. | Une version est approuvée. |
-| Modèle de lettre | L'étudiant apporte son texte ou ses consignes de ton ; l'agent produit des exemples pour plusieurs offres ; l'étudiant affine jusqu'à obtenir son modèle. | Le modèle est approuvé avant une lettre automatique. |
+| Modèle de lettre | L'étudiant apporte une bibliothèque d'exemples ; les lettres IA et les retours restent consultables. Les retours durables nourrissent un prompt global Markdown modifiable, avec journal de toutes les versions et analyse de l'évolution. Voir [Lettres de motivation](lettres-de-motivation.md). | Le modèle est approuvé avant une lettre automatique ; chaque lettre est relue avant l'envoi. |
 | Modèle d'e-mail | Même travail, séparé de la lettre, pour le message d'accompagnement. | Le modèle est approuvé avant un e-mail automatique. |
 
 Chaque élément a un brouillon, une proposition à relire et des versions validées. Les retours restent visibles pour que l'agent puisse suivre les préférences exprimées. Une nouvelle version n'écrase jamais celle utilisée dans un dossier précédent.

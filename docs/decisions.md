@@ -7,6 +7,7 @@
 | Public initial | Étudiants en commerce cherchant un stage ou une alternance. |
 | Déclencheur du premier MVP | L'étudiant lance la candidature depuis le dashboard avec le lien de l'offre. |
 | Documents | Profil, CV, modèle de lettre et modèle d'e-mail travaillés avec l'agent par allers-retours, à la configuration et plus tard. |
+| Lettres de motivation | Bibliothèque d'exemples fournis par l'étudiant, liste de toutes les lettres IA, retours par lettre, prompt global Markdown lisible et modifiable, historique complet des versions et analyse globale de l'évolution. [Détail](lettres-de-motivation.md). |
 | Navigateur | OpenClaw observe et choisit les actions sur la page réelle ; le dashboard montre son activité. Pas de script de clics préécrit par portail. |
 | Compte portail | OpenClaw peut créer le compte ou se connecter si le site le permet. L'étudiant voit le portail, fournit l'adresse e-mail et le mot de passe du portail dans le dashboard, puis autorise explicitement la création ou la connexion ; les vérifications personnelles restent à sa charge. |
 | Envoi | Revue du contenu exact et validation explicite avant toute soumission automatique. |
