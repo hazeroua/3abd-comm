@@ -122,3 +122,14 @@ test('on ne peut pas arrêter un dossier qui ne tourne pas', async () => {
   const r = await api(`/api/applications/${done.id}/stop`, {});
   assert.equal(r.status, 409);
 });
+
+test('coupe-circuit : une capture analysée par un modèle désactive les captures', async () => {
+  const { createGateway } = await import('../lib/gateway.mjs');
+  let calls = 0;
+  const fakeFetch = async () => { calls++; return new Response(JSON.stringify({ ok: true, result: { content: [{ type: 'text', text: '[analyzed by anthropic/claude-opus-5-5] une page' }] } }), { status: 200 }); };
+  const g = createGateway({ url: 'http://x', token: 't', fetchImpl: fakeFetch });
+  assert.equal(await g.screenshot(), null);
+  assert.equal(await g.screenshot(), null);
+  assert.equal(calls, 1, 'aucun nouvel appel après la première analyse détectée');
+  assert.match(g.screenshotError(), /analyser par un modèle/);
+});

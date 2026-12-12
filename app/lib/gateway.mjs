@@ -61,8 +61,10 @@ export function createGateway({ url, token, fetchImpl = fetch }) {
   }
 
   let lastScreenshotError = null;
+  let screenshotsDisabled = false;
   // Capture du navigateur de l'agent (PNG en base64), ou null (raison dans screenshotError()).
   async function screenshot() {
+    if (screenshotsDisabled) return null;
     try {
       const response = await fetchImpl(`${base}/tools/invoke`, {
         method: 'POST', headers, signal: AbortSignal.timeout(20000),
@@ -76,6 +78,13 @@ export function createGateway({ url, token, fetchImpl = fetch }) {
       const image = json?.result?.content?.find(part => part.type === 'image' && part.data);
       if (!image) {
         const text = (json?.result?.content || []).filter(p => p.type === 'text').map(p => p.text).join(' ');
+        if (/\[analyzed by /.test(text)) {
+          // Coupe-circuit : OpenClaw a fait décrire la capture par un modèle (coût à chaque capture).
+          screenshotsDisabled = true;
+          console.log('[3abd] ALERTE : les captures sont analysées par un modèle côté OpenClaw. Captures désactivées. Régler tools.media.image.enabled = false.');
+          lastScreenshotError = 'captures désactivées : OpenClaw les fait analyser par un modèle (tools.media.image.enabled doit valoir false).';
+          return null;
+        }
         lastScreenshotError = `pas d'image : ok=${json?.ok} ${JSON.stringify(json?.error || '')} ${text}`.replace(/\s+/g, ' ').slice(0, 400);
         return null;
       }
