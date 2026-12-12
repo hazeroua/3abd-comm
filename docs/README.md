@@ -13,6 +13,7 @@
 | [Maquettes du lancement et du suivi](maquettes-lancement-suivi.md) | Écrans reliés du premier jalon, dont compte portail et reprise. |
 | [Maquettes de la revue et du résultat](maquettes-revue-resultat.md) | Correction, validation, envoi manuel, reçu et envoi incertain. |
 | [Démo interactive](demo-interactive.md) | Lancement local et limites du premier dashboard utilisable. |
+| [Installation OpenClaw](openclaw-installation.md) | Instance isolée pour la preuve technique : installation testée, durcissement et vérifications. |
 | [Architecture et technologies](architecture.md) | Schéma des composants, responsabilités et choix techniques envisagés. |
 | [Décisions et risques](decisions.md) | Choix actés, hypothèses à valider et failles du processus. |
 | [Épics](epics.md) | Développement ordonné par validation du workflow. |
