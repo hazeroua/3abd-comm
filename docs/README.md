@@ -9,6 +9,7 @@
 | [Vision](vision.md) | Public, promesse, principes et périmètre. |
 | [Parcours](parcours.md) | Scénario de bout en bout, décisions, interruptions et statuts. |
 | [Configuration](configuration.md) | Profil, CV, modèles de lettre et d'e-mail, retours et versions. |
+| [Lettres de motivation](lettres-de-motivation.md) | Bibliothèque d'exemples, lettres IA, retours, prompt global Markdown et historique. |
 | [Interface](interface.md) | Dashboard épuré, suivi d'OpenClaw et règles de présentation. |
 | [Maquettes du lancement et du suivi](maquettes-lancement-suivi.md) | Écrans reliés du premier jalon, dont compte portail et reprise. |
 | [Maquettes de la revue et du résultat](maquettes-revue-resultat.md) | Correction, validation, envoi manuel, reçu et envoi incertain. |
