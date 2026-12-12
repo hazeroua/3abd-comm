@@ -14,7 +14,7 @@ Ce guide installe une instance OpenClaw **dédiée aux tests 3abd** : son propre
 | Blocage par défaut des adresses locales et privées (protection SSRF) | ✅ |
 | Agent limité au seul outil navigateur | ✅ (configuration acceptée) |
 | **Décisions prises par le modèle** (l'agent choisit lui-même où cliquer) | ⏳ nécessite une clé de modèle |
-| **Installation durable** sur la machine qui servira aux essais | ⏳ machine à choisir |
+| **Installation durable** sur Railway | ⏳ à déployer (section 6) |
 
 Les actions ci-dessus ont été lancées à la main pour vérifier la mécanique. Le comportement autonome sera testé au ticket #12, une fois la clé de modèle en place.
 
@@ -119,6 +119,47 @@ Pour voir l'agent travailler en direct : `openclaw dashboard`, qui ouvre l'inter
 - Une adresse e-mail **dédiée aux tests** sert pour le profil fictif (ticket #11). Jamais ta boîte personnelle.
 - Le Gateway reste sur `loopback`. Pour y accéder depuis un autre poste, passer par un tunnel SSH ou Tailscale, jamais par un port ouvert sur Internet.
 - Pour plusieurs étudiants plus tard : une instance OpenClaw par étudiant (voir [decisions.md](decisions.md)), pas un Gateway partagé.
+
+## 6. Déploiement retenu : Railway
+
+Railway est une plateforme d'hébergement prise en charge officiellement par OpenClaw (guide « Railway » de la documentation OpenClaw). Le Gateway y tourne en continu, sans serveur à administrer.
+
+1. **Image** : utiliser l'image officielle `ghcr.io/openclaw/openclaw` dans sa variante **`-browser`** (par exemple `latest-browser`), qui contient Chromium. L'image par défaut n'a pas de navigateur. Fixer ensuite le tag de version pour la durée de la preuve.
+2. **Volume** : monter un volume sur `/data`, sinon la configuration et les sessions sont perdues à chaque redéploiement.
+3. **Variables du service** (saisies par toi dans Railway, jamais dans le dépôt) :
+
+| Variable | Valeur |
+|---|---|
+| `OPENCLAW_GATEWAY_PORT` | `8080` |
+| `OPENCLAW_GATEWAY_TOKEN` | longue valeur aléatoire, traitée comme un mot de passe administrateur |
+| `OPENCLAW_STATE_DIR` | `/data/.openclaw` |
+| `OPENCLAW_WORKSPACE_DIR` | `/data/workspace` |
+| `DO_NOT_TRACK` | `1` |
+| Clés des modèles | voir la section suivante |
+
+4. **Réseau** : activer le proxy HTTP public sur le port `8080`. L'interface de contrôle est alors à `https://<domaine-railway>/openclaw`, protégée par le jeton.
+5. **Vérification** depuis le terminal Railway : `openclaw doctor --json`, puis appliquer le durcissement de la section 3 (`tools.allow`, `security audit`).
+6. **Voir l'agent travailler** : le panneau *Browser* de l'interface de contrôle affiche le navigateur piloté par le Gateway.
+
+Différence avec une installation locale : le Gateway est joignable depuis Internet. Le jeton est donc la seule protection ; il ne doit jamais être partagé, et on le change s'il a pu fuiter.
+
+## 7. Plusieurs modèles, configurables
+
+OpenClaw gère nativement de nombreux fournisseurs (OpenAI, Anthropic, Google Gemini, Mistral, OpenRouter, modèles locaux…). Le choix du modèle est une configuration, pas du code : 3abd n'a rien à développer pour en changer.
+
+Clés : une variable par fournisseur, saisie dans Railway, par exemple `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`. On peut en renseigner plusieurs à la fois.
+
+Choisir le modèle principal et des modèles de secours :
+
+```bash
+openclaw models list                         # modèles disponibles avec les clés présentes
+openclaw models set <fournisseur/modèle>     # modèle principal de l'agent
+openclaw models fallbacks add <fournisseur/modèle>   # utilisé si le principal échoue
+```
+
+Le secours est enregistré dans `agents.defaults.model.fallbacks` : si un fournisseur est en panne ou limité, l'agent passe au suivant au lieu de s'arrêter.
+
+Pour la preuve technique (ticket #12), on compare au moins deux modèles sur les mêmes formulaires, car la capacité à lire une page et à choisir la bonne action varie d'un modèle à l'autre. OpenRouter est pratique pour ces essais : une seule clé donne accès à de nombreux modèles.
 
 ## Points d'attention relevés pendant l'installation
 
