@@ -9,7 +9,8 @@ export function startFakeGateway({ port = 0, token = 'test-token', delayMs = 30 
   const sessions = new Map(); // user -> { url }
   let n = 0;
   const server = http.createServer(async (req, res) => {
-    if (req.headers.authorization !== `Bearer ${token}`) { res.writeHead(401); return res.end(); }
+    if (req.method === 'GET' && req.url === '/') { res.writeHead(200); return res.end('ok'); } // sonde du bureau
+    if (token && req.headers.authorization !== `Bearer ${token}`) { res.writeHead(401); return res.end(); }
     let raw = ''; for await (const c of req) raw += c;
     const body = raw ? JSON.parse(raw) : {};
     if (req.url === '/v1/models') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[{"id":"openclaw"}]}'); }

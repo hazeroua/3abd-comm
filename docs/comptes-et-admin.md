@@ -123,3 +123,20 @@ Fait : étapes 1, 2, 3 et 5. L'étape 4 (OpenClaw multi-utilisateur) reste à fa
 - Un seul navigateur pour l'agent : file commune ; le bureau distant et les captures ne sont visibles que par l'étudiant dont l'agent travaille ou qui a la main (connexion VNC coupée dès que le navigateur change d'étudiant). Les cookies des portails restent partagés dans ce navigateur : c'est la raison pour laquelle l'agent n'est ouvert qu'aux comptes choisis par l'admin.
 - Sans `RESEND_API_KEY`, aucun e-mail ne part : l'admin valide l'adresse à la main avec un motif, et le mot de passe oublié passe par l'équipe.
 - Pas encore de RLS PostgreSQL ni de MFA facultative pour les étudiants.
+
+## 8. Une machine par étudiant (étape 4)
+
+Chaque compte dont l'admin ouvre l'agent reçoit sa **machine** : deux services Railway créés par le dashboard via l'API Railway (`RAILWAY_API_TOKEN`).
+
+- `cell-<id>-browser` : Chrome, bureau distant et dépôt de fichiers (dossier `browser/` du dépôt), disque `/data` (profil Chrome : la connexion Google et les cookies des portails restent sur la machine de l'étudiant).
+- `cell-<id>-agent` : OpenClaw (même image et mêmes réglages que le service d'origine), disque `/data`, jeton propre à la machine, outils limités au navigateur de **sa** machine.
+
+**Cloisonnement.** Le réseau privé Railway est commun à tout le projet : le navigateur d'une machine n'accepte donc que son agent et le dashboard (`ALLOWED_HOSTS`, vérifié sur le bureau distant, le relais CDP et le dépôt de fichiers). Le dashboard ne relie un étudiant qu'à sa propre machine ; l'admin voit l'état de la machine, jamais son écran. Les jetons des machines sont chiffrés en base et n'apparaissent ni dans le cockpit ni dans les journaux.
+
+**Coût.** Une machine s'arrête après `CELL_IDLE_STOP_MIN` minutes sans activité (30 par défaut) et redémarre au lancement de l'agent ou quand l'étudiant ouvre « Ma machine » (une à deux minutes). Au plus `CELL_MAX_AWAKE` machines allumées (3) : au-delà, la moins récemment utilisée qui ne travaille pas est arrêtée. `CELL_MAX_TOTAL` (50) limite le nombre de machines.
+
+**Cycle de vie.** Ouvrir l'agent crée la machine (5 à 10 minutes la première fois) ; fermer l'agent l'arrête sans l'effacer ; « Effacer la machine » (admin) et la suppression du compte suppriment ses services et ses disques. Le compte de démonstration garde la machine d'origine (services `OpenClaw` et `browser`).
+
+**Page « Ma machine ».** L'étudiant y démarre son navigateur et s'y connecte lui-même à Google : ce qu'il tape va au navigateur, jamais au modèle.
+
+**Variables du dashboard** : `RAILWAY_API_TOKEN` (jeton d'équipe Railway, saisi par toi), `CELL_IDLE_STOP_MIN`, `CELL_MAX_AWAKE`, `CELL_MAX_TOTAL`, `CELL_AGENT_IMAGE`, `CELL_AGENT_MODEL`, `CELL_BROWSER_REPO`, `CELL_BROWSER_BRANCH`.

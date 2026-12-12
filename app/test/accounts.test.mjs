@@ -6,20 +6,25 @@ import { join } from 'node:path';
 import { startApp, client, lastLink, signupVerified, loginDemo, DEMO, ADMIN } from './helpers.mjs';
 import { totpCode } from '../lib/auth.mjs';
 import { startFakeGateway } from './fake-gateway.mjs';
+import { startFakeRailway } from './fake-railway.mjs';
 
 const PORT = 4395;
-let app; let gateway;
+let app; let gateway; let railway;
 const PW = 'une phrase de passe assez longue';
 
 before(async () => {
-  gateway = await startFakeGateway({ delayMs: 20 });
+  gateway = await startFakeGateway({ delayMs: 20, token: null });
+  railway = await startFakeRailway();
+  const gw = new URL(gateway.url).host;
   // Données du prototype mono-utilisateur : elles doivent arriver dans le compte de démonstration.
   const dataDir = mkdtempSync(join(tmpdir(), '3abd-comptes-'));
   mkdirSync(join(dataDir, 'captures'), { recursive: true });
   writeFileSync(join(dataDir, 'dossiers.json'), JSON.stringify({ applications: [{ id: '11111111-1111-4111-8111-111111111111', url: 'https://ancien.test/offre', canonicalUrl: 'https://ancien.test/offre', status: 'review', events: [], createdAt: '2026-11-01T10:00:00.000Z', updatedAt: '2026-11-01T10:00:00.000Z' }], credit: { entries: [{ id: 'x', key: 'welcome:v1', units: 250, label: 'Crédits de bienvenue', kind: 'bonus', at: '2026-11-01T10:00:00.000Z' }], reservations: [], usage: [] } }));
-  app = await startApp(PORT, { DATA_DIR: dataDir, CREDIT_WELCOME_GRANT: '250', CREDIT_WELCOME_GLOBAL_CAP: '3', OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token });
+  app = await startApp(PORT, { DATA_DIR: dataDir, CREDIT_WELCOME_GRANT: '250', CREDIT_WELCOME_GLOBAL_CAP: '3', OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: 'jeton-demo',
+    RAILWAY_API_TOKEN: 'jeton-railway-test', RAILWAY_API_URL: railway.url, RAILWAY_PROJECT_ID: 'projet', RAILWAY_ENVIRONMENT_ID: 'prod', RAILWAY_PRIVATE_DOMAIN: '3abd-dashboard.railway.internal',
+    CELL_DEV_HOSTS: `agent=${gw},files=${gw},cdp=${gw},vnc=${gw}`, CELL_POLL_MS: '50' });
 });
-after(() => { app.child.kill(); gateway.server.close(); });
+after(() => { app.child.kill(); gateway.server.close(); railway.server.close(); });
 
 test('migration : les données du prototype vont au compte de démonstration, avec sauvegarde', async () => {
   const demo = await loginDemo(app);
@@ -151,8 +156,27 @@ test('admin : double authentification obligatoire, actions motivées et tracées
   assert.equal((await admin.call(`/api/admin/users/${target.id}/action`, { action: 'grant', units: 200, reason: 'Geste commercial' })).status, 200);
   assert.equal((await admin.call(`/api/admin/users/${target.id}/action`, { action: 'reveal', reason: 'Support demandé' })).json.email, 'admin-cible@3abd.test');
   assert.equal((await student.call('/api/credits')).json.balance, 200);
+  // Ouvrir l'agent crée la machine personnelle de l'étudiant : un navigateur et un agent, chacun avec son disque.
+  let machine;
+  for (let i = 0; i < 100; i++) { machine = (await student.call('/api/machine')).json; if (machine.status === 'ready') break; await new Promise(r => setTimeout(r, 50)); }
+  assert.equal(machine.status, 'ready');
+  const creates = railway.calls.filter(c => c.op === 'serviceCreate').map(c => c.variables.input);
+  assert.equal(creates.length, 2);
+  const browserService = creates.find(c => c.name.endsWith('-browser'));
+  const agentService = creates.find(c => c.name.endsWith('-agent'));
+  assert.ok(browserService && agentService);
+  assert.equal(browserService.source.repo, 'hazeroua/3abd-comm');
+  assert.match(browserService.variables.ALLOWED_HOSTS, new RegExp(`^${agentService.name}\\.railway\\.internal,3abd-dashboard\\.railway\\.internal$`), 'le navigateur n’accepte que son agent et le dashboard');
+  assert.ok(agentService.variables.OPENCLAW_GATEWAY_TOKEN.length >= 32, 'jeton propre à la machine');
+  assert.equal(railway.calls.filter(c => c.op === 'volumeCreate').length, 2, 'un disque pour le navigateur, un pour l’agent');
+  const startCommand = railway.calls.find(c => c.op === 'serviceInstanceUpdate' && c.variables.input.startCommand).variables.input.startCommand;
+  assert.match(startCommand, new RegExp(`${browserService.name}\\.railway\\.internal:9223`), 'l’agent pilote le navigateur de sa propre machine');
   const created = await student.call('/api/applications', { url: 'https://portail.test/offre/admin' });
   assert.equal(created.status, 201, 'agent ouvert par l’admin');
+  const usersAfter = await admin.call('/api/admin/users');
+  assert.ok(!JSON.stringify(usersAfter.json).includes(agentService.variables.OPENCLAW_GATEWAY_TOKEN), 'aucun jeton de machine dans le cockpit');
+  const other = await signupVerified(app, 'voisin@3abd.test');
+  assert.equal((await other.call('/api/machine')).json.status, 'none', 'un autre étudiant n’a pas accès à cette machine');
   const audit = (await admin.call('/api/admin/audit')).json;
   for (const action of ['agent_on', 'credits_grant', 'reveal_email', 'admin_totp_enabled']) assert.ok(audit.some(r => r.action === action), `${action} au journal`);
   assert.ok(audit.find(r => r.action === 'credits_grant').reason === 'Geste commercial');
@@ -168,4 +192,8 @@ test('admin : double authentification obligatoire, actions motivées et tracées
   assert.equal((await admin.call(`/api/admin/users/${target.id}/action`, { action: 'suspend', reason: 'Test de suspension' })).status, 200);
   assert.equal((await student.call('/api/credits')).status, 401);
   assert.equal((await admin.call('/api/admin/funnel?days=30')).json.steps[0].label, 'Inscrits');
+  // Effacer la machine supprime ses deux services et ses deux disques.
+  assert.equal((await admin.call(`/api/admin/users/${target.id}/action`, { action: 'cell_delete', reason: 'Fin du pilote' })).status, 200);
+  assert.equal(railway.calls.filter(c => c.op === 'serviceDelete').length, 2);
+  assert.equal(railway.calls.filter(c => c.op === 'volumeDelete').length, 2);
 });

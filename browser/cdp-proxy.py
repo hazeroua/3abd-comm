@@ -7,6 +7,7 @@ localhost:9222 et, dans les réponses /json, remplace l'adresse WebSocket locale
 par l'adresse demandée, pour que le client (OpenClaw) se reconnecte via le relais.
 """
 import asyncio, os, re
+from allow import allowed
 
 LISTEN_PORT = int(os.environ.get("CDP_PROXY_PORT", "9223"))
 CHROME = ("127.0.0.1", int(os.environ.get("CDP_PORT", "9222")))
@@ -27,6 +28,12 @@ async def pipe(reader, writer):
 
 
 async def handle(client_r, client_w):
+    peer = client_w.get_extra_info("peername")
+    if not allowed(peer[0] if peer else ""):
+        client_w.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        await client_w.drain()
+        client_w.close()
+        return
     try:
         head = await client_r.readuntil(b"\r\n\r\n")
     except Exception:
