@@ -7,20 +7,21 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startApp, loginDemo, signupVerified } from './helpers.mjs';
+import { startFakeGateway } from './fake-gateway.mjs';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
-let vnc; let server; const PORT = 4393; const base = `http://127.0.0.1:${PORT}`;
+let vnc; let app; let gateway; const PORT = 4393; const base = `http://127.0.0.1:${PORT}`;
 let upgrades = 0;
 
 before(async () => {
   vnc = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html><head></head><body>noVNC</body></html>'); });
   vnc.on('upgrade', (req, socket) => { upgrades++; socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'); socket.end(); });
   await new Promise(r => vnc.listen(0, '127.0.0.1', r));
-  server = spawn(process.execPath, ['server.mjs'], { cwd: appDir, stdio: 'ignore', env: { ...process.env, PORT: String(PORT), DATA_DIR: mkdtempSync(join(tmpdir(), '3abd-vnc-')), DASHBOARD_PASSWORD: 'motdepasse', BROWSER_VNC_URL: `http://127.0.0.1:${vnc.address().port}`, OPENCLAW_GATEWAY_URL: 'http://127.0.0.1:1', OPENCLAW_GATEWAY_TOKEN: 'x' } });
-  for (let i = 0; i < 50; i++) { try { const r = await fetch(base + '/healthz'); if (r.ok) return; } catch {} await new Promise(r => setTimeout(r, 100)); }
-  throw new Error('Le serveur VNC de test ne démarre pas.');
+  gateway = await startFakeGateway({ delayMs: 400 });
+  app = await startApp(PORT, { BROWSER_VNC_URL: `http://127.0.0.1:${vnc.address().port}`, OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token, CREDIT_WELCOME_GRANT: '1000' });
 });
-after(() => { server.kill(); vnc.close(); });
+after(() => { app.child.kill(); vnc.close(); gateway.server.close(); });
 
 function upgrade(cookie) {
   return new Promise(resolve => {
@@ -29,17 +30,24 @@ function upgrade(cookie) {
   });
 }
 
-test('bureau distant : rien sans connexion, tout avec', async () => {
+test('bureau distant : rien sans connexion, ni pour un autre étudiant, seulement pendant le travail de l’agent', async () => {
   assert.equal((await fetch(`${base}/vnc/vnc_lite.html`)).status, 401);
   assert.equal((await fetch(`${base}/api/photo/original`)).status, 401, 'la photo est protégée par la connexion');
   assert.match(await upgrade(), /401/);
   assert.equal(upgrades, 0, 'aucun flux VNC ouvert sans connexion');
-  const login = await fetch(`${base}/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"password":"motdepasse"}' });
-  const cookie = login.headers.get('set-cookie').split(';')[0];
-  const page = await fetch(`${base}/vnc/vnc_lite.html?view_only=1`, { headers: { cookie } });
+  const demo = await loginDemo(app);
+  const other = await signupVerified(app, 'autre@3abd.test');
+  assert.equal((await fetch(`${base}/vnc/vnc_lite.html`, { headers: { cookie: demo.cookie } })).status, 403, 'pas de bureau quand l’agent ne travaille pas');
+  const created = await demo.call('/api/applications', { url: 'https://portail.test/offre/vnc' });
+  assert.equal(created.status, 201);
+  for (let i = 0; i < 50; i++) { if ((await demo.call(`/api/applications/${created.json.id}`)).json.status === 'running') break; await new Promise(r => setTimeout(r, 40)); }
+  const page = await fetch(`${base}/vnc/vnc_lite.html?view_only=1`, { headers: { cookie: demo.cookie } });
   assert.equal(page.status, 200);
   assert.match(await page.text(), /top_bar\{display:none/);
-  assert.match(await upgrade(cookie), /101/);
+  assert.match(await upgrade(demo.cookie), /101/);
   assert.equal(upgrades, 1);
-  assert.equal((await (await fetch(`${base}/api/session`, { headers: { cookie } })).json()).vnc, true);
+  assert.equal((await fetch(`${base}/vnc/vnc_lite.html`, { headers: { cookie: other.cookie } })).status, 403, 'un autre étudiant ne voit pas le navigateur');
+  assert.match(await upgrade(other.cookie), /403|401/);
+  assert.equal(upgrades, 1);
+  assert.equal((await demo.call('/api/session')).json.vnc, true);
 });

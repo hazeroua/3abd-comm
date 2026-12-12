@@ -9,11 +9,30 @@ import { canonicalUrl } from './store.mjs';
 
 const ACTIVE = new Set(['running', 'sending']);
 
-export function createOrchestrator({ store, gateway, profile, cvService = null, browserFiles = null, photoService = null, credits = null, captureEveryMs = 4000, resizeOnControl = true, log = console.log }) {
+// File d'accès au navigateur de l'agent, partagée entre les espaces étudiants :
+// un seul travail à la fois, et rien ne démarre pendant qu'un étudiant a la main.
+export function createLane() {
+  const lane = {
+    queue: [], busy: false, running: null, members: new Set(),
+    controlActive: () => [...lane.members].some(member => member.hasControl()),
+    async pump() {
+      if (lane.busy || !lane.queue.length || lane.controlActive()) return;
+      lane.busy = true;
+      const entry = lane.queue.shift();
+      try { await entry.owner.execute(entry); }
+      finally { lane.busy = false; lane.pump(); }
+    },
+  };
+  return lane;
+}
+
+export function createOrchestrator({ store, gateway, profile, cvService = null, browserFiles = null, photoService = null, credits = null, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
   const listeners = new Set();
   const live = new Map(); // id -> { capture, narration }
-  const queue = [];
-  let busy = false;
+  const me = {};
+  lane.members.add(me);
+  const mine = id => lane.running?.owner === me && lane.running.id === id;
+  const queuedIndex = id => lane.queue.findIndex(entry => entry.owner === me && entry.id === id);
 
   const now = () => new Date().toISOString();
   function notify(item) { for (const listener of listeners) listener(item.id); }
@@ -76,15 +95,14 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     return { item, existed: false };
   }
 
-  let running = null; // { id, controller, stoppedByUser }
-
-  function enqueue(id, job) { queue.push({ id, job }); pump(); }
+  function enqueue(id, job) { lane.queue.push({ owner: me, id, job }); lane.pump(); }
   const inControl = () => store.all().find(item => item.status === 'control') || null;
-  async function pump() {
-    if (busy || !queue.length || inControl()) return; // un seul navigateur : on attend que l'étudiant rende la main
-    busy = true;
-    const { id, job } = queue.shift();
-    running = { id, controller: new AbortController(), stoppedByUser: false, takeover: false };
+  me.hasControl = () => Boolean(inControl());
+  const pump = () => lane.pump();
+  me.execute = ({ id, job }) => runInContext(() => execute(id, job));
+  async function execute(id, job) {
+    const running = { owner: me, id, controller: new AbortController(), stoppedByUser: false, takeover: false };
+    lane.running = running;
     const timer = setInterval(() => refreshCapture(id), captureEveryMs);
     try { await (credits ? credits.run(store.get(id)?.creditNavigationKey || `application:${id}`, () => job(running.controller.signal)) : job(running.controller.signal)); } catch (error) {
       const item = store.get(id);
@@ -110,10 +128,8 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
       }
     } finally {
       clearInterval(timer);
-      running = null;
-      await refreshCapture(id);
-      busy = false;
-      pump();
+      await refreshCapture(id).catch(() => {});
+      lane.running = null;
     }
   }
 
@@ -123,17 +139,17 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     const item = store.get(id);
     if (!item) return { error: 'Dossier introuvable.' };
     if (item.status === 'sending') return { error: "L'envoi est en cours : il ne peut plus être arrêté sans risque." };
-    const waiting = queue.findIndex(entry => entry.id === id);
+    const waiting = queuedIndex(id);
     if (waiting >= 0) {
-      queue.splice(waiting, 1);
+      lane.queue.splice(waiting, 1);
       settleNavigation(item, false);
       setStatus(item, 'paused');
       event(item, 'info', "Agent arrêté à ta demande avant de démarrer. Rien n'a été envoyé.");
       return { item };
     }
-    if (running?.id === id && item.status === 'running') {
-      running.stoppedByUser = true;
-      running.controller.abort();
+    if (mine(id) && item.status === 'running') {
+      lane.running.stoppedByUser = true;
+      lane.running.controller.abort();
       event(item, 'info', 'Arrêt demandé…');
       return { item };
     }
@@ -176,6 +192,8 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   let captureInFlight = false;
   let captureFailures = 0;
   async function refreshCapture(id) {
+    // Navigateur partagé : on ne filme que pendant que cet espace l'utilise (travail en cours ou prise de main).
+    if (lane.running?.owner !== me && !inControl()) return;
     if (captureInFlight) return; // une capture à la fois
     captureInFlight = true;
     let shot;
@@ -411,7 +429,7 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   async function runFill(item, signal) {
     setStatus(item, 'running');
     event(item, 'info', "L'agent ouvre l'offre.");
-    await agentStep(item, fillPrompt(item, profile), signal);
+    await agentStep(item, fillPrompt(item, typeof profile === "function" ? profile() : profile), signal);
   }
 
   async function finishSubmit(item, args) {
@@ -458,15 +476,16 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     if (item.submitAttempted) return { error: 'Un envoi a déjà été tenté pour ce dossier.' };
     const other = inControl();
     if (other) return { error: 'Tu as déjà la main sur un autre dossier. Rends-la d’abord.' };
-    if (running?.id === id && item.status === 'running') {
-      running.takeover = true;
-      running.controller.abort();
+    if (lane.controlActive()) return { error: 'Le navigateur de l’agent est utilisé en ce moment. Réessaie dans quelques minutes.' };
+    if (mine(id) && item.status === 'running') {
+      lane.running.takeover = true;
+      lane.running.controller.abort();
       event(item, 'info', 'Prise de main demandée : l’agent s’arrête…');
       return { item };
     }
-    if (running && running.id !== id) return { error: 'L’agent travaille sur un autre dossier. Attends qu’il termine ou arrête-le.' };
-    const waiting = queue.findIndex(entry => entry.id === id);
-    if (waiting >= 0) queue.splice(waiting, 1);
+    if (lane.running && !mine(id)) return { error: 'L’agent travaille sur un autre dossier. Attends qu’il termine ou arrête-le.' };
+    const waiting = queuedIndex(id);
+    if (waiting >= 0) lane.queue.splice(waiting, 1);
     if (item.status === 'review') {
       // Le formulaire peut changer : la relecture devra être refaite après.
       item.reportHash = null;
@@ -518,7 +537,8 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   }
 
   // Pendant une prise de main, l'image du navigateur se rafraîchit aussi.
-  setInterval(() => { const item = inControl(); if (item && !busy) refreshCapture(item.id); }, captureEveryMs);
+  const controlTimer = setInterval(() => { const item = inControl(); if (item && !lane.busy) refreshCapture(item.id); }, captureEveryMs);
+  controlTimer.unref?.();
 
   function relaunch(id) {
     const item = store.get(id);
@@ -568,6 +588,8 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     },
     captureError: () => gateway.screenshotError?.() || null,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    isBusy: () => busy, queueLength: () => queue.length, ACTIVE,
+    isBusy: () => lane.busy, queueLength: () => lane.queue.length, ACTIVE,
+    // Fermeture d'un espace (compte supprimé) : retire ses travaux en attente de la file commune.
+    dispose() { lane.queue = lane.queue.filter(entry => entry.owner !== me); lane.members.delete(me); clearInterval(controlTimer); listeners.clear(); },
   };
 }

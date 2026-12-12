@@ -39,7 +39,7 @@ export function createCredits(store, { welcomeCredits = 250 } = {}) {
     const item = { id: randomUUID(), key, units, label, kind, at: now(), ...extra };
     state.entries.push(item); store.save(); return item;
   }
-  entry('welcome:v1', welcomeCredits, 'Crédits de bienvenue', 'bonus');
+  if (welcomeCredits > 0) entry('welcome:v1', welcomeCredits, 'Crédits de bienvenue', 'bonus');
   const balance = () => state.entries.reduce((sum, e) => sum + e.units, 0);
   const reserved = () => state.reservations.filter(r => r.status === 'pending').reduce((sum, r) => sum + r.units, 0);
   const available = () => balance() - reserved();

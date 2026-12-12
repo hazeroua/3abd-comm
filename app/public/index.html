@@ -22,10 +22,11 @@
         <button type="button" data-nav="applications" class="nav-item"><span class="nav-icon">▤</span> Mes candidatures</button>
         <button type="button" data-nav="cvs" class="nav-item"><span class="nav-icon">❐</span> Mes CV</button>
         <button type="button" data-nav="letters" class="nav-item"><span class="nav-icon">✉</span> Mes lettres</button>
+        <button type="button" data-nav="account" class="nav-item"><span class="nav-icon">◎</span> Mon compte</button>
       </nav>
       <div class="sidebar-bottom">
-        <div class="sidebar-note"><span class="note-dot"></span> Agent OpenClaw réel</div>
-        <p>Profil fictif de test. Rien n'est envoyé sans ta validation.</p>
+        <div class="sidebar-note"><span class="note-dot"></span> Agent de candidature</div>
+        <p id="sidebar-note">Rien n’est envoyé sans ta validation.</p>
       </div>
     </aside>
     <div class="workspace">
@@ -34,7 +35,7 @@
         <span class="topbar-label">ESPACE CANDIDATURE</span>
         <button type="button" class="credit-balance" id="credit-balance" data-nav="credits" aria-label="Voir mon solde de crédits">Crédits</button>
         <span class="health" id="health"><span class="health-dot"></span><span>Agent…</span></span>
-        <div class="avatar" aria-label="Profil fictif Camille Durand">CD</div>
+        <button type="button" class="avatar" id="avatar" data-nav="account" aria-label="Mon compte">·</button>
       </header>
       <main id="app" tabindex="-1"></main>
       <nav class="mobile-nav" aria-label="Navigation mobile">
@@ -43,6 +44,7 @@
         <button type="button" data-nav="applications">▤<span>Dossiers</span></button>
         <button type="button" data-nav="cvs">❐<span>Mes CV</span></button>
         <button type="button" data-nav="letters">✉<span>Lettres</span></button>
+        <button type="button" data-nav="account">◎<span>Compte</span></button>
       </nav>
     </div>
   </div>
