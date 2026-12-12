@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#183138">
+  <title>3abd · Dashboard démo</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Navigation principale">
+      <a class="brand" href="/" aria-label="3abd, accueil">
+        <span class="brand-mark">3<span>.</span></span>
+        <span class="brand-name">3abd <small>candidatures</small></span>
+      </a>
+      <div class="sidebar-section">ESPACE ÉTUDIANT</div>
+      <nav class="main-nav" aria-label="Pages">
+        <button type="button" data-nav="new" class="nav-item"><span class="nav-icon">＋</span> Nouvelle candidature</button>
+        <button type="button" data-nav="review-list" class="nav-item"><span class="nav-icon">◫</span> À relire <span id="review-count" class="nav-count" hidden>0</span></button>
+        <button type="button" data-nav="applications" class="nav-item"><span class="nav-icon">▤</span> Mes candidatures</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sidebar-note"><span class="note-dot"></span> Démonstration interactive</div>
+        <p>Les agents et l'envoi sont simulés dans cette première version.</p>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="mobile-brand">3<span>.</span>abd</div>
+        <span class="topbar-label">ESPACE CANDIDATURE</span>
+        <span class="demo-tag">MODE DÉMO</span>
+        <div class="avatar" aria-label="Profil fictif Camille Durand">CD</div>
+      </header>
+      <main id="app" tabindex="-1"></main>
+      <nav class="mobile-nav" aria-label="Navigation mobile">
+        <button type="button" data-nav="new">＋<span>Nouvelle</span></button>
+        <button type="button" data-nav="review-list">◫<span>À relire</span></button>
+        <button type="button" data-nav="applications">▤<span>Dossiers</span></button>
+      </nav>
+    </div>
+  </div>
+</body>
+</html>
