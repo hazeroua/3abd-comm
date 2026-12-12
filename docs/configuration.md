@@ -27,7 +27,7 @@ Chaque élément a un brouillon, une proposition à relire et des versions valid
 
 ## Valeur avant la fin de la configuration
 
-La veille et les premières propositions d'offres peuvent démarrer dès que les préférences minimales sont connues : famille de métiers, stage ou alternance, localisation, dates et mobilité. Le dépôt d'une candidature attend les faits nécessaires et un CV validé. Une lettre ou un e-mail se travaille lorsque l'offre l'exige ou lorsque l'étudiant souhaite améliorer son modèle.
+L'étudiant peut lancer une offre depuis le dashboard avant que toute la configuration soit terminée. 3abd lui demande les faits et modèles nécessaires au dossier ; la soumission attend leur validation. Le CV et la lettre se construisent en plusieurs passes durant cette première candidature, puis peuvent évoluer pour les suivantes. La veille et les propositions d'offres viendront après le premier MVP.
 
 Une question factuelle apparue pendant une candidature peut enrichir le profil **après confirmation**. Les dossiers déjà préparés restent liés à leurs anciennes versions ; l'étudiant peut demander leur mise à jour et les relire à nouveau.
 

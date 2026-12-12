@@ -1,23 +1,20 @@
-# Épics ordonnés par validation du parcours
+# Épics : prouver le workflow avant de bâtir la plateforme
 
-L'ordre privilégie la découverte rapide des erreurs de processus. Les épics 1 à 4 précèdent le développement de la plateforme complète. Chaque épic a une sortie vérifiable.
+Le premier MVP commence dans le dashboard avec un lien d'offre. Telegram et la veille sont des extensions ultérieures. Les épics 1 à 4 cherchent les erreurs de parcours et la faisabilité d'OpenClaw avant l'investissement dans une plateforme complète.
 
 | Ordre | Épic | Livrable et critère de sortie |
 |---|---|---|
-| 1 | **Parcours étudiant sur papier** | Schéma du chemin principal et des interruptions, maquettes légères de Telegram et des trois vues. Des étudiants comprennent ce que Postuler déclenche, ce qu'ils valident et comment suivre le résultat. |
-| 2 | **Test accompagné de bout en bout** | Quelques étudiants en commerce vivent le parcours avec de vraies offres ; les opérations non automatisées sont réalisées manuellement. Les confusions, abandons, corrections et délais sont consignés. |
-| 3 | **Preuve technique OpenClaw** | Sur quelques portails compatibles différents, l'agent observe, décide, remplit et s'arrête avant l'envoi. Tester une question inattendue, une connexion ou vérification, et une reprise ou un geste manuel final. |
-| 4 | **Règles d'envoi et de preuve** | Matrice des actions autorisées, conditions de validation, changements qui invalident la revue, niveaux de preuve et cas « envoi incertain ». Démonstration d'une seule soumission ou d'un arrêt sûr. |
-| 5 | **Dossier et configuration progressive** | Versions validées du profil, CV, lettre et e-mail ; adaptation fondée sur les faits ; aperçu du document exact et historique des corrections. |
-| 6 | **MVP intégré** | Telegram, veille dédupliquée, dashboard Mes offres / À relire / Mes candidatures, orchestration durable et navigateur isolé reliés sur un parcours complet. |
-| 7 | **Fiabilité et pilote** | Tester interruptions, reprises, doublons, droits des portails, confidentialité, qualité des recommandations et simplicité avec un petit groupe. Élargir seulement après les corrections. |
+| 1 | **Parcours étudiant et maquettes** | Dashboard minimal dessiné : Nouvelle candidature, activité de l'agent, À relire, Mes candidatures. Des étudiants comprennent que lancer une offre prépare le dossier et que Valider ce dossier autorise l'envoi. |
+| 2 | **Essai accompagné de bout en bout** | De vraies offres sont traitées avec quelques étudiants en commerce. L'équipe réalise manuellement ce que les agents ne savent pas encore faire. Les retours sur CV, lettre, compte portail, blocages et suivi sont consignés. |
+| 3 | **Preuve OpenClaw sur un vrai portail** | L'agent observe, choisit, agit et montre son activité dans le dashboard. Tester un formulaire non prévu, la création ou connexion de compte, la vérification par e-mail et la reprise de session. |
+| 4 | **Contrôle de l'envoi et preuve** | Revue du CV, de la lettre et des réponses exactes, validation invalidée par tout changement matériel, soumission unique lorsque contrôlable, reçu conservé ou statut envoi incertain. |
+| 5 | **Dossier et configuration progressive** | Profil factuel, CV et modèle de lettre travaillés avec l'agent en plusieurs passes, versions figées par candidature, mots de passe de portail traités sans exposition au modèle. |
+| 6 | **MVP intégré dans le dashboard** | Lien d'offre → agents → activité visible → création/connexion si besoin → revue → envoi → statut et preuve, avec historique durable et navigateur isolé. |
+| 7 | **Fiabilité et pilote restreint** | Interruptions, reprises, doublons, isolation des étudiants, droits des portails et compréhension de l'interface vérifiés avec un petit groupe. |
+| 8 | **Veille et Telegram** | Offres pertinentes et sans doublon proposées sur Telegram ; le bouton Postuler ouvre le même dossier que le dashboard. Alertes et préférences de fréquence. |
 
 ## Premier jalon décisif
 
-Une offre réelle arrive sur Telegram. L'étudiant choisit Postuler. Le dossier est préparé et relu. OpenClaw traite un formulaire qui n'a pas été codé à l'avance. Le parcours montre honnêtement l'un des trois résultats : dépôt confirmé avec preuve, action précise requise, ou envoi incertain sans deuxième tentative automatique.
+Un étudiant lance une offre réelle depuis le dashboard. OpenClaw parcourt un formulaire qui n'a pas été codé à l'avance, avec une activité compréhensible à l'écran. Les agents préparent le CV et la lettre, l'étudiant corrige puis valide le dossier entier, et 3abd distingue une candidature confirmée, une action requise et un envoi incertain. Un essai doit aussi traverser la création d'un compte portail et sa vérification.
 
-Un premier essai peut utiliser des interventions humaines invisibles dans l'architecture finale : il sert à vérifier les décisions et l'expérience avant d'automatiser. Le test technique OpenClaw reste indispensable avant de conclure que l'agent navigateur peut tenir la promesse.
-
-## Ce qui attend la preuve du parcours
-
-Comptes et rôles avancés, recherche d'offres à grande échelle, dashboard complet, nouveaux portails et optimisation du classement. Le minimum utile à la sécurité et à la traçabilité du test est réalisé dès le départ.
+L'épic 8 ne bloque aucun des jalons précédents. Les premiers tests peuvent utiliser une aide humaine pour valider l'expérience, mais la preuve technique OpenClaw est nécessaire avant d'affirmer que le navigateur autonome fonctionne.

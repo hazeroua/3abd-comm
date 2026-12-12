@@ -1,15 +1,15 @@
 # 3abd — documentation produit
 
-3abd est un assistant de candidature destiné d'abord aux étudiants en commerce qui cherchent un stage ou une alternance. L'étudiant configure son profil et ses documents, reçoit des offres pertinentes sur Telegram, choisit celles qui l'intéressent, relit le dossier préparé et suit la candidature dans une interface simple. Des agents préparent le dossier et naviguent sur les portails compatibles ; l'étudiant intervient lorsqu'une décision ou une action personnelle est nécessaire.
+3abd est un assistant de candidature destiné d'abord aux étudiants en commerce qui cherchent un stage ou une alternance. Dans le **premier MVP**, l'étudiant lance une candidature depuis le dashboard en indiquant l'offre. Il voit l'activité d'OpenClaw, relit le CV et la lettre préparés par les agents, puis valide le dossier avant l'envoi. Les agents naviguent et remplissent les portails compatibles ; l'étudiant intervient lorsqu'une décision ou une action personnelle est nécessaire.
 
-**Priorité actuelle : valider le parcours complet avec de vrais utilisateurs et de vraies offres avant de développer la plateforme.** Les documents ci-dessous décrivent la cible, les choix déjà exprimés, les risques à vérifier et l'ordre des travaux. Ils ne prétendent pas que le parcours réel fonctionne déjà.
+**Priorité actuelle : valider ce parcours complet depuis le dashboard avant de développer la plateforme.** La veille d'offres et Telegram viendront après comme fonctionnalités supplémentaires. Les documents ci-dessous décrivent la cible, les risques à vérifier et l'ordre des travaux ; ils ne prétendent pas que le parcours réel fonctionne déjà.
 
 | Document | Contenu |
 |---|---|
 | [Vision](vision.md) | Public, promesse, principes et périmètre. |
 | [Parcours](parcours.md) | Scénario de bout en bout, décisions, interruptions et statuts. |
 | [Configuration](configuration.md) | Profil, CV, modèles de lettre et d'e-mail, retours et versions. |
-| [Interface](interface.md) | Dashboard épuré, Telegram et règles de présentation. |
+| [Interface](interface.md) | Dashboard épuré, suivi d'OpenClaw et règles de présentation. |
 | [Architecture et technologies](architecture.md) | Schéma des composants, responsabilités et choix techniques envisagés. |
 | [Décisions et risques](decisions.md) | Choix actés, hypothèses à valider et failles du processus. |
 | [Épics](epics.md) | Développement ordonné par validation du workflow. |
