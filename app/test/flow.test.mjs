@@ -9,20 +9,20 @@ import { startFakeGateway } from './fake-gateway.mjs';
 import { startFakeLlm } from './fake-llm.mjs';
 import { renderCvPdf } from '../lib/cv.mjs';
 import sharp from 'sharp';
+import { startApp, loginDemo } from './helpers.mjs';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
-let gateway; let server; let base; let llm; const dataDir = mkdtempSync(join(tmpdir(), '3abd-'));
+let gateway; let server; let base; let llm; let demo; const dataDir = mkdtempSync(join(tmpdir(), '3abd-'));
 const PORT = 4391;
 
 async function startServer() {
-  const child = spawn(process.execPath, ['server.mjs'], { cwd: appDir, env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token, DASHBOARD_PASSWORD: '', CAPTURE_EVERY_MS: '200', ANTHROPIC_API_KEY: 'test', ANTHROPIC_BASE_URL: llm.url, CREDIT_WELCOME_GRANT: '100000' }, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) { try { const r = await fetch(`http://127.0.0.1:${PORT}/healthz`); if (r.ok) return child; } catch {} await new Promise(r => setTimeout(r, 100)); }
-  throw new Error('Le serveur de test ne démarre pas.');
+  const app = await startApp(PORT, { DATA_DIR: dataDir, OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token, CAPTURE_EVERY_MS: '200', ANTHROPIC_API_KEY: 'test', ANTHROPIC_BASE_URL: llm.url, CREDIT_WELCOME_GRANT: '100000' });
+  demo = await loginDemo(app);
+  return app.child;
 }
-const api = async (path, body) => {
-  const r = await fetch(base + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
-  return { status: r.status, json: await r.json().catch(() => null) };
-};
+// Le compte de démonstration : adresse confirmée et agent ouvert.
+const api = (path, body) => demo.call(path, body);
+const raw = path => fetch(base + path, { headers: { cookie: demo.cookie } });
 async function waitFor(id, statuses, timeout = 8000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
@@ -70,7 +70,7 @@ test('bibliothèque : dépôt d’un PDF, fiche générée puis corrigée', asyn
   const edited = await api(`/api/cvs/${added.json.id}`, { fiche: { titre: 'CV marketing digital', competences: 'Excel, Canva, Google Analytics', langue: 'fr' } });
   assert.deepEqual(edited.json.fiche.competences, ['Excel', 'Canva', 'Google Analytics']);
   assert.equal(edited.json.ficheValidee, true);
-  const pdf = await fetch(`${base}/api/cvs/${added.json.id}/pdf`);
+  const pdf = await raw(`/api/cvs/${added.json.id}/pdf`);
   assert.equal(pdf.headers.get('content-type'), 'application/pdf');
 });
 
@@ -244,7 +244,7 @@ test('CV bon : choisi, figé, dépôt demandé par l’agent', async () => {
   const review = await waitFor(created.json.id, ['review']);
   assert.equal(review.cv.verdict.statut, 'bon');
   assert.equal(review.cv.fige, true);
-  const frozen = await fetch(`${base}/api/applications/${review.id}/cv.pdf`);
+  const frozen = await raw(`/api/applications/${review.id}/cv.pdf`);
   assert.equal(frozen.status, 200, 'le CV figé du dossier est disponible');
   assert.ok(review.events.some(e => /CV retenu/.test(e.text)));
 });
@@ -263,7 +263,7 @@ test('CV à revoir : raisons, génération sans invention, utilisation', async (
   assert.ok(withProposal.cv.proposition.cvId, 'une proposition de CV est disponible');
   assert.equal((await api('/api/credits')).json.balance, beforeGeneration - 20, 'CV adapté débité une seule fois après création');
   assert.deepEqual(withProposal.cv.proposition.nonInclus, ['Salesforce'], 'les éléments absents sont signalés, pas ajoutés');
-  const proposed = await fetch(`${base}/api/cvs/${withProposal.cv.proposition.cvId}/pdf`);
+  const proposed = await raw(`/api/cvs/${withProposal.cv.proposition.cvId}/pdf`);
   assert.equal(proposed.status, 200);
   assert.ok(Buffer.from(await proposed.arrayBuffer()).includes(Buffer.from('/Subtype /Image')), 'le CV proposé contient la photo');
   assert.equal((await api(`/api/applications/${step.id}/cv`, { action: 'use', cvId: withProposal.cv.proposition.cvId })).status, 200);

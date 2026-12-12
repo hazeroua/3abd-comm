@@ -1,0 +1,105 @@
+// Espaces étudiants : chaque compte a son propre dossier de données (dossiers, CV, lettres, photo,
+// crédits, profil) et ses propres services. L'identifiant vient toujours de la session, jamais de la requête.
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, cpSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { createStore } from './store.mjs';
+import { createCredits } from './credits.mjs';
+import { createOrchestrator, createLane } from './orchestrator.mjs';
+import { createPhotoService } from './photo.mjs';
+import { createLetterService } from './letters.mjs';
+
+export const PROFILE_FIELDS = ['prenom', 'nom', 'email', 'telephone', 'ville', 'formation', 'recherche', 'disponibilite', 'mobilite', 'langues', 'competences', 'experiences', 'motivation_courte'];
+const LIST_FIELDS = new Set(['langues', 'competences', 'experiences']);
+const REQUIRED = ['prenom', 'nom', 'email', 'formation', 'recherche'];
+
+// Contexte de l'espace en cours : les coûts de modèle (LLM direct ou agent) sont imputés au bon étudiant.
+export const tenantContext = new AsyncLocalStorage();
+export const currentTenant = () => tenantContext.getStore() || null;
+
+export function cleanProfile(input = {}) {
+  const out = {};
+  for (const field of PROFILE_FIELDS) {
+    const value = input[field];
+    if (LIST_FIELDS.has(field)) out[field] = (Array.isArray(value) ? value : String(value || '').split('\n')).map(x => String(x).trim().slice(0, 300)).filter(Boolean).slice(0, 20);
+    else out[field] = String(value ?? '').trim().slice(0, field === 'motivation_courte' ? 800 : 200);
+  }
+  return out;
+}
+export const profileComplete = profile => REQUIRED.every(field => String(profile?.[field] || '').trim());
+
+export function createTenants({ dataDir, gateway, llm, cvService, browserFiles, captureEveryMs, resizeOnControl, log = console.log }) {
+  const root = join(dataDir, 'users');
+  mkdirSync(root, { recursive: true });
+  const lane = createLane();
+  const cache = new Map();
+  const dirOf = userId => {
+    if (!/^[0-9a-f-]{36}$/.test(userId)) throw new Error('Identifiant de compte invalide.');
+    return join(root, userId);
+  };
+
+  function open(userId) {
+    if (cache.has(userId)) return cache.get(userId);
+    const dir = dirOf(userId);
+    mkdirSync(dir, { recursive: true });
+    const store = createStore(dir);
+    // Le bonus de bienvenue n'est accordé qu'après vérification de l'adresse (voir grantWelcome).
+    const credits = createCredits(store, { welcomeCredits: 0 });
+    const profileFile = join(dir, 'profile.json');
+    const readProfile = () => { try { return JSON.parse(readFileSync(profileFile, 'utf8')); } catch { return cleanProfile({}); } };
+    const tenant = { userId, dir, store, credits };
+    tenant.profile = readProfile;
+    tenant.saveProfile = input => {
+      const profile = cleanProfile(input);
+      writeFileSync(`${profileFile}.tmp`, JSON.stringify(profile, null, 1)); renameSync(`${profileFile}.tmp`, profileFile);
+      return profile;
+    };
+    tenant.photoService = createPhotoService(dir);
+    tenant.letterService = createLetterService({ store, llm });
+    tenant.orchestrator = createOrchestrator({
+      store, gateway, profile: readProfile, cvService, browserFiles, photoService: tenant.photoService, credits,
+      captureEveryMs, resizeOnControl, lane, runInContext: work => tenantContext.run(tenant, work), log,
+    });
+    tenant.pendingCharges = new Map();
+    cache.set(userId, tenant);
+    return tenant;
+  }
+
+  return {
+    lane,
+    open,
+    has: userId => existsSync(dirOf(userId)),
+    // Résumé sans contenu personnel pour le cockpit admin.
+    summary(userId) {
+      if (!existsSync(join(dirOf(userId), 'dossiers.json'))) return { applications: [], credits: null, cvs: 0, letters: 0, profileComplete: false };
+      const t = open(userId);
+      return { applications: t.store.all(), credits: t.credits.snapshot(), cvs: t.store.cvs().length, letters: t.store.letters().length, profileComplete: profileComplete(t.profile()) };
+    },
+    remove(userId) {
+      const t = cache.get(userId);
+      if (t) {
+        // Arrête le travail en cours de ce compte et retire ses dossiers de la file commune.
+        for (const item of t.store.all()) if (['running', 'queued', 'control'].includes(item.status)) { try { t.orchestrator.cancel(item.id); } catch { /* déjà terminé */ } }
+        t.orchestrator.dispose(); cache.delete(userId);
+      }
+      rmSync(dirOf(userId), { recursive: true, force: true });
+    },
+    // Migration unique du prototype mono-utilisateur vers le compte de démonstration, avec sauvegarde.
+    migrateLegacy(userId, profilePath) {
+      const legacy = join(dataDir, 'dossiers.json');
+      const target = dirOf(userId);
+      if (!existsSync(legacy) || existsSync(join(target, 'dossiers.json'))) return false;
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backup = join(dataDir, 'backups', `avant-comptes-${stamp}`);
+      const keep = new Set(['users', 'outbox', 'backups', 'comptes-local.json', 'comptes-local.json.tmp']);
+      const entries = readdirSync(dataDir).filter(name => !keep.has(name));
+      mkdirSync(backup, { recursive: true });
+      for (const name of entries) cpSync(join(dataDir, name), join(backup, name), { recursive: true });
+      mkdirSync(target, { recursive: true });
+      for (const name of entries) renameSync(join(dataDir, name), join(target, name));
+      if (profilePath && existsSync(profilePath) && !existsSync(join(target, 'profile.json'))) writeFileSync(join(target, 'profile.json'), JSON.stringify(cleanProfile(JSON.parse(readFileSync(profilePath, 'utf8'))), null, 1));
+      log(`3abd comptes : données du prototype migrées vers le compte de démonstration (sauvegarde : backups/avant-comptes-${stamp})`);
+      return true;
+    },
+  };
+}

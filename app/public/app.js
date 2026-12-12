@@ -1,11 +1,19 @@
+import { renderAuth, renderAccount, renderSetup, profileFromForm } from './account.js';
+
 const appRoot = document.getElementById('app');
+// Compte connecté (adresse, accès à l'agent, étapes de démarrage) et écran d'authentification affiché.
+let me = null;
+let csrf = '';
+let authScreen = null;
+let authState = { error: '', notice: '', email: '' };
+let authToken = null;
+let profileData = null;
 let view = 'new';
 let currentId = null;
 let current = null;
 let list = [];
 let formError = '';
 let flash = '';
-let loginNeeded = false;
 let vnc = false; // bureau distant noVNC disponible
 let cvs = [];
 let cvAvailable = false;
@@ -45,12 +53,13 @@ async function api(path, options = {}) {
   try {
     let response;
     try {
-      response = await fetch(path, { headers: { 'content-type': 'application/json' }, ...options, body: options.body ? JSON.stringify(options.body) : undefined, signal: options.signal || AbortSignal.timeout(options.timeout || 60000) });
+      response = await fetch(path, { headers: { 'content-type': 'application/json', ...(csrf ? { 'x-csrf-token': csrf } : {}) }, ...options, body: options.body ? JSON.stringify(options.body) : undefined, signal: options.signal || AbortSignal.timeout(options.timeout || 60000) });
     } catch (error) {
       throw new Error(error.name === 'TimeoutError' ? 'Le serveur met trop de temps à répondre. Réessaie.' : 'Connexion impossible. Vérifie ta connexion internet.');
     }
-    if (response.status === 401) { loginNeeded = true; render(); throw new Error('login'); }
+    if (response.status === 401 && !options.auth) { me = null; csrf = ''; showAuth('login'); throw new Error('login'); }
     const data = await response.json().catch(() => ({}));
+    if (response.status === 403 && data.code === 'EMAIL_NOT_VERIFIED') { showAuth('pending'); throw new Error('login'); }
     if (!response.ok) throw Object.assign(new Error(data.error || 'Une erreur est survenue.'), { status: response.status });
     return data;
   } finally { if (!silent) setLoading(-1); }
@@ -97,9 +106,16 @@ async function refreshHealth() {
   } catch { /* géré par api() */ }
 }
 
+function showAuth(screen, state = {}) {
+  authScreen = screen; authState = { error: '', notice: '', email: authState.email, ...state };
+  render();
+}
 function render() {
-  if (loginNeeded) { appRoot.innerHTML = renderLogin(); return; }
+  document.body.classList.toggle('auth-mode', Boolean(authScreen));
+  if (authScreen) { appRoot.innerHTML = renderAuth(authScreen, { ...authState, me }); return; }
+  updateIdentity();
   if (view === 'new') appRoot.innerHTML = renderNew();
+  else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData) : skeleton();
   else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
   else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action', 'cv'].includes(i.status)));
   else if (view === 'cvs') appRoot.innerHTML = renderCvs();
@@ -113,8 +129,22 @@ function render() {
   updateCreditBadge();
 }
 
-function renderLogin() {
-  return `<section class="card card-pad login-card"><h1 class="section-title">Connexion à 3abd</h1><form id="login-form"><div class="field"><label for="pw">Mot de passe du dashboard</label><input id="pw" name="password" type="password" required autocomplete="current-password"></div>${formError ? `<div class="alert alert-error">${safe(formError)}</div>` : ''}<button class="btn btn-primary" type="submit">Entrer →</button></form></section>`;
+// En-tête : initiales et note de la barre latérale selon le compte connecté.
+function updateIdentity() {
+  const avatar = document.getElementById('avatar');
+  if (!avatar || !me) return;
+  const name = [profileData?.prenom, profileData?.nom].filter(Boolean).join(' ');
+  avatar.textContent = (name ? name.split(' ').map(w => w[0]).join('') : me.user.email[0]).slice(0, 2).toUpperCase();
+  avatar.title = me.user.email;
+  const note = document.getElementById('sidebar-note');
+  if (note) note.textContent = me.user.agentEnabled ? 'Rien n’est envoyé sans ta validation.' : 'Agent bientôt disponible pour ton compte. Prépare déjà ton profil, tes CV et tes lettres.';
+}
+async function refreshMe() {
+  me = await api('/api/auth/me', { silent: true });
+  csrf = me.csrf;
+  if (!me.user.verified) { showAuth('pending'); throw new Error('login'); }
+  if (!profileData) { try { profileData = (await api('/api/account/profile', { silent: true })).profile; } catch {} }
+  return me;
 }
 
 function renderCredits() {
@@ -147,9 +177,13 @@ function revisionCost(letter) { return letterFamily(letter).filter(x => x.parent
 function globalFeedbackCost(letter) { return letterFamily(letter).flatMap(x => x.feedback || []).filter(f => f.global).length < 2 ? 0 : (credits?.prices.retourGlobalExtra || 5); }
 
 function renderNew() {
+  const fullName = [profileData?.prenom, profileData?.nom].filter(Boolean).join(' ');
+  const agentOpen = me?.user.agentEnabled;
+  const launcher = agentOpen ? `<p>Profil utilisé : ${safe(fullName || 'à compléter dans Mon compte')}.</p>
+  <form id="offer-form">` : `<div class="alert alert-info"><strong>L’agent arrive bientôt pour ton compte</strong>Nous ouvrons l’agent de candidature progressivement. En attendant, complète ton profil, ajoute tes CV et prépare tes lettres : tout sera prêt le jour où il s’ouvre.</div><div class="button-row"><button class="btn btn-primary" type="button" data-nav="account">Compléter mon profil</button><button class="btn btn-outline" type="button" data-nav="cvs">Ajouter un CV</button></div><form id="offer-form" hidden>`;
   return `${heading('NOUVELLE CANDIDATURE', 'Colle une offre, l’agent s’occupe du reste.', 'L’agent ouvre l’offre, remplit le formulaire et s’arrête avant l’envoi. Tu valides avant que quoi que ce soit parte.')}
-  <div class="grid-2"><section class="card hero-card"><h2>Lancer l’agent</h2><p>Profil utilisé : Camille Durand (fictif, pour les essais).</p>
-  <form id="offer-form"><div class="field"><label for="offer-url">Lien de l’offre</label><input id="offer-url" name="url" type="url" required placeholder="https://..."><span class="field-help">Une même offre ne crée jamais deux dossiers ni deux débits. Les crédits sont réservés au lancement, puis débités quand le dossier est prêt à relire.</span></div>
+  ${renderSetup(me)}
+  <div class="grid-2"><section class="card hero-card"><h2>Lancer l’agent</h2>${launcher}<div class="field"><label for="offer-url">Lien de l’offre</label><input id="offer-url" name="url" type="url" required placeholder="https://..."><span class="field-help">Une même offre ne crée jamais deux dossiers ni deux débits. Les crédits sont réservés au lancement, puis débités quand le dossier est prêt à relire.</span></div>
   ${formError ? `<div class="alert alert-error" role="alert">${safe(formError)}</div>` : ''}<div class="button-row"><button class="btn btn-primary" type="submit">Lancer l’agent · ${creditLabel(credits?.prices.navigation || 190)} →</button><button class="btn btn-outline" type="button" data-action="sample">Formulaire de test</button></div></form></section>
   <aside class="card side-card"><h3>Ce qui se passe</h3><div class="mini-step"><span class="step-number">1</span><span>L’agent OpenClaw ouvre l’offre dans son navigateur.</span></div><div class="mini-step"><span class="step-number">2</span><span>Tu vois chaque étape et l’écran de l’agent en direct.</span></div><div class="mini-step"><span class="step-number">3</span><span>Il s’arrête avant l’envoi. Tu relis, tu valides, il envoie une seule fois.</span></div></aside></div>
   ${list.length ? `<section style="margin-top:37px"><h2 class="section-title">Dossiers récents</h2><div class="application-list">${list.slice(0, 3).map(row).join('')}</div></section>` : ''}`;
@@ -323,6 +357,10 @@ async function go(next, id) {
   if (view !== 'application' || current) render(); else appRoot.innerHTML = skeleton();
   window.scrollTo(0, 0);
   try {
+    if (view === 'account' || view === 'new') {
+      const [nextMe, nextProfile] = await Promise.all([api('/api/auth/me', { silent: true }), api('/api/account/profile')]);
+      me = nextMe; csrf = me.csrf; profileData = nextProfile.profile;
+    }
     const [nextList, nextCurrent, nextCvs, nextPhoto, nextLetters, nextCredits] = await Promise.all([
       api('/api/applications'),
       view === 'application' && currentId ? api(`/api/applications/${currentId}`) : null,
@@ -425,6 +463,10 @@ document.addEventListener('click', async event => {
   }
   const key = event.target.closest('[data-key]');
   if (key) return control({ op: 'key', key: key.dataset.key }, key.textContent.trim());
+  const authLink = event.target.closest('[data-auth]');
+  if (authLink) { history.replaceState(null, '', '/'); return showAuth(authLink.dataset.auth); }
+  const accountAction = event.target.closest('[data-account]');
+  if (accountAction) return runAccountAction(accountAction);
   const nav = event.target.closest('[data-nav]');
   if (nav) { flash = ''; return go(nav.dataset.nav); }
   const open = event.target.closest('[data-open]');
@@ -470,7 +512,8 @@ document.addEventListener('change', event => {
 });
 
 const SUBMIT_LABELS = {
-  'login-form': 'Connexion…', 'offer-form': 'Lancement de l’agent…', 'cv-upload-form': 'Lecture du CV par l’IA…', 'cv-elsewhere-form': 'Lecture et réévaluation…',
+  'signin-form': 'Connexion…', 'signup-form': 'Création du compte…', 'forgot-form': 'Envoi…', 'reset-form': 'Enregistrement…',
+  'profile-form': 'Enregistrement…', 'password-form': 'Changement…', 'delete-form': 'Suppression…', 'offer-form': 'Lancement de l’agent…', 'cv-upload-form': 'Lecture du CV par l’IA…', 'cv-elsewhere-form': 'Lecture et réévaluation…',
   'cv-text-form': 'Mise en page…', 'photo-upload-form': 'Préparation de la photo…', 'release-form': 'L’agent reprend…', 'answer-form': 'Envoi de ta réponse…', 'type-form': 'Saisie…',
   'letter-example-form': 'Enregistrement…', 'letter-generate-form': 'Rédaction…', 'letter-feedback-form': 'Analyse du retour…', 'letter-prompt-form': 'Enregistrement…',
 };
@@ -503,12 +546,7 @@ document.addEventListener('submit', async event => {
       await api('/api/letter-prompt', { method: 'POST', body: { markdown: data.markdown, reason: data.reason, baseVersion: lettersData.prompt.version } });
       historicalPrompt = null; toast('Nouvelle version du prompt global enregistrée.'); return go('letters');
     }
-    if (form.id === 'login-form') {
-      setLoading(1);
-      const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }).finally(() => setLoading(-1));
-      if (!response.ok) { restore(); formError = 'Mot de passe incorrect.'; render(); return; }
-      loginNeeded = false; formError = ''; await boot(); toast('Bienvenue sur 3abd.'); return go('new');
-    }
+    if (await handleAccountForm(form, data, restore)) return;
     if (form.id === 'offer-form') {
       const created = await api('/api/applications', { method: 'POST', body: { url: data.url } });
       if (created.existed) toast('Cette offre a déjà un dossier : 3abd le rouvre au lieu d’en créer un second.', 'info', 6000);
@@ -606,6 +644,74 @@ function connectStream() {
   };
 }
 
+// ——— Comptes : formulaires et actions ———
+async function handleAccountForm(form, data, restore) {
+  const authCall = (path, body) => api(path, { method: 'POST', body, auth: true });
+  try {
+    if (form.id === 'signin-form') {
+      authState.email = data.email;
+      const result = await authCall('/api/auth/login', { email: data.email, password: data.password });
+      me = result; csrf = result.csrf; authScreen = null; profileData = null;
+      if (!me.user.verified) { showAuth('pending'); return true; }
+      await enter(); toast('Bienvenue sur 3abd.'); return true;
+    }
+    if (form.id === 'signup-form') {
+      authState.email = data.email;
+      const result = await authCall('/api/auth/signup', { email: data.email, password: data.password, consent: data.consent === 'on' });
+      showAuth('login', { notice: result.message }); return true;
+    }
+    if (form.id === 'forgot-form') {
+      authState.email = data.email;
+      const result = await authCall('/api/auth/forgot', { email: data.email });
+      showAuth('forgot', { notice: result.message }); return true;
+    }
+    if (form.id === 'reset-form') {
+      const result = await authCall('/api/auth/reset', { token: authToken, password: data.password });
+      authToken = null; history.replaceState(null, '', '/'); showAuth('login', { notice: result.message }); return true;
+    }
+    if (form.id === 'profile-form') {
+      const result = await api('/api/account/profile', { method: 'POST', body: { profile: profileFromForm(data) } });
+      profileData = result.profile; me = await api('/api/auth/me', { silent: true });
+      toast(result.complete ? 'Profil enregistré.' : 'Profil enregistré. Il manque encore des champs marqués *.', result.complete ? 'success' : 'info');
+      restore(); render(); return true;
+    }
+    if (form.id === 'password-form') {
+      const result = await api('/api/auth/password', { method: 'POST', body: { current: data.current, password: data.password } });
+      csrf = result.csrf; toast(result.message); form.reset(); restore(); return true;
+    }
+    if (form.id === 'delete-form') {
+      await api('/api/account/delete', { method: 'POST', body: { password: data.password, confirm: data.confirm } });
+      me = null; csrf = ''; showAuth('login', { notice: 'Ton compte et tes données ont été supprimés.' }); return true;
+    }
+  } catch (error) {
+    restore();
+    if (error.message === 'login') return true;
+    if (authScreen) { showAuth(authScreen, { error: error.message }); return true; }
+    fail(error); return true;
+  }
+  return false;
+}
+
+async function runAccountAction(button) {
+  const action = button.dataset.account;
+  const restore = busy(button);
+  try {
+    if (action === 'logout' || action === 'logout-all') {
+      await api(`/api/auth/${action}`, { method: 'POST', auth: true }).catch(() => {});
+      me = null; csrf = ''; profileData = null; location.href = '/';
+      return;
+    }
+    if (action === 'resend') { const r = await api('/api/auth/resend', { method: 'POST', auth: true }); showAuth('pending', { notice: r.message }); return; }
+    if (action === 'check') {
+      me = await api('/api/auth/me', { silent: true, auth: true }); csrf = me.csrf;
+      if (me.user.verified) { authScreen = null; await enter(); toast('Adresse confirmée. Bienvenue !'); }
+      else showAuth('pending', { error: 'Ton adresse n’est pas encore confirmée.' });
+      return;
+    }
+  } catch (error) { if (authScreen) showAuth(authScreen, { error: error.message }); else fail(error); }
+  finally { restore(); }
+}
+
 let booted = false;
 async function boot() {
   if (booted) return;
@@ -614,9 +720,25 @@ async function boot() {
   await refreshHealth(); setInterval(refreshHealth, 30000);
   connectStream();
 }
-
-(async function start() {
-  try { const session = await api('/api/session'); vnc = Boolean(session.vnc); cvAvailable = Boolean(session.cv); } catch { return; } // l'écran de connexion appellera boot()
+async function enter() {
+  authScreen = null;
+  await refreshMe();
   await boot();
   await go('new');
+}
+
+(async function start() {
+  // Liens reçus par e-mail : le jeton est dans le fragment (#jeton=…), jamais envoyé dans les journaux du serveur.
+  const token = new URLSearchParams(location.hash.slice(1)).get('jeton');
+  if (location.pathname === '/verifier' && token) {
+    history.replaceState(null, '', '/verifier');
+    showAuth('verifying');
+    try { const r = await api('/api/auth/verify', { method: 'POST', body: { token }, auth: true }); showAuth('verifying', { notice: r.message }); }
+    catch (error) { showAuth('verifying', { error: error.message }); }
+    try { await api('/api/auth/me', { silent: true, auth: true }); history.replaceState(null, '', '/'); await enter(); } catch { /* reste sur l'écran de confirmation */ }
+    return;
+  }
+  if (location.pathname === '/reinitialiser' && token) { authToken = token; history.replaceState(null, '', '/reinitialiser'); return showAuth('reset'); }
+  try { await refreshMe(); } catch { if (!authScreen) showAuth(location.pathname === '/inscription' ? 'signup' : 'login'); return; }
+  await enter();
 })();

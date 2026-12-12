@@ -73,10 +73,14 @@ L'étudiant peut piloter lui-même le navigateur de l'agent depuis le dashboard,
 
 ```bash
 cd app
-npm test                                  # 6 tests de bout en bout avec un faux Gateway
+npm test                                  # tests de bout en bout (comptes, admin, agent) avec un faux Gateway
 PORT=18990 node test/fake-gateway.mjs &   # faux Gateway (scénarios : /compte/, /incertain/)
-OPENCLAW_GATEWAY_URL=http://127.0.0.1:18990 OPENCLAW_GATEWAY_TOKEN=test-token node server.mjs
+OPENCLAW_GATEWAY_URL=http://127.0.0.1:18990 OPENCLAW_GATEWAY_TOKEN=test-token \
+  EMAIL_TRANSPORT=file DEMO_ACCOUNT_EMAIL=demo@exemple.test DEMO_ACCOUNT_PASSWORD='une phrase de passe locale' \
+  ADMIN_EMAIL=admin@exemple.test ADMIN_BOOTSTRAP_PASSWORD='une autre phrase de passe' node server.mjs
 ```
+
+Sans `DATABASE_URL`, les comptes sont gardés dans `DATA_DIR/comptes-local.json` (développement uniquement : refusé en production). Les e-mails partent dans `DATA_DIR/outbox`. Pour rejouer un fichier de tests sur un vrai PostgreSQL : `TEST_DATABASE_URL=postgres://… node --test test/accounts.test.mjs` (base vidée avant).
 
 ## Variables du service Railway
 
@@ -84,8 +88,12 @@ OPENCLAW_GATEWAY_URL=http://127.0.0.1:18990 OPENCLAW_GATEWAY_TOKEN=test-token no
 |---|---|
 | `OPENCLAW_GATEWAY_URL` | `http://${{OpenClaw.RAILWAY_PRIVATE_DOMAIN}}:8080` |
 | `OPENCLAW_GATEWAY_TOKEN` | `${{OpenClaw.OPENCLAW_GATEWAY_TOKEN}}` |
-| `DASHBOARD_PASSWORD` | généré par Railway (onglet *Variables*) |
-| `SESSION_SECRET` | généré par Railway |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` (comptes, sessions, jetons, audit) |
+| `SESSION_SECRET` | généré par Railway ; sert aussi à chiffrer le secret de double authentification admin |
+| `ADMIN_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD` | compte admin créé au premier démarrage (mot de passe généré par Railway) |
+| `DEMO_ACCOUNT_EMAIL` / `DEMO_ACCOUNT_PASSWORD` | compte de démonstration qui reprend les données du prototype |
+| `RESEND_API_KEY` / `EMAIL_FROM` | envoi des e-mails ; sans eux, l'admin valide les adresses à la main |
+| `CREDIT_WELCOME_GRANT` / `CREDIT_WELCOME_GLOBAL_CAP` | bonus de bienvenue (250) et nombre maximum de bonus (500) |
 | `DATA_DIR` | `/data` (volume) |
 | `OPENCLAW_BROWSER_PROFILE` | `bureau` |
 | `BROWSER_VNC_URL` | `http://${{browser.RAILWAY_PRIVATE_DOMAIN}}:6080` |
@@ -101,5 +109,5 @@ Côté OpenClaw, la commande de démarrage active aussi `gateway.http.endpoints.
 
 - Lettre de motivation : même principe que la rubrique CV ([cv.md](cv.md)), à faire.
 - Comptes portail : la prise de main permet déjà de saisir un mot de passe sans l'exposer au modèle ; reste à le mémoriser de façon chiffrée pour les candidatures suivantes (#18).
-- Profil réel de l'étudiant : le profil fictif `app/config/profil-fictif.json` est utilisé pour tous les essais.
+- Profil réel de l'étudiant : fait (page « Mon compte »). Le profil fictif ne sert plus qu'à amorcer le compte de démonstration.
 - Une seule exécution d'agent à la fois (un seul navigateur) : les dossiers suivants attendent leur tour.

@@ -1,0 +1,35 @@
+body.admin{background:#f4f6f3}
+.admin-top{display:flex;align-items:center;gap:22px;padding:14px 32px;background:#183138;color:#eaf1ed;flex-wrap:wrap}
+.admin-brand{display:flex;align-items:center;gap:10px;font-weight:800}
+.admin-brand small{font-weight:600;color:#9fb5ad;font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.admin-brand .brand-mark{background:#fff;color:#183138;border-radius:9px;width:30px;height:30px;display:grid;place-items:center}
+.admin-brand .brand-mark span{color:#2f7a62}
+.admin-nav{display:flex;gap:4px;flex-wrap:wrap;flex:1}
+.admin-nav button{background:none;border:0;color:#c9d8d2;font-weight:700;font-size:12px;padding:9px 12px;border-radius:9px;cursor:pointer}
+.admin-nav button.active,.admin-nav button:hover{background:rgba(255,255,255,.1);color:#fff}
+#admin-logout{color:#c9d8d2}
+.admin-main{max-width:1200px;margin:0 auto;padding:32px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:22px}
+.kpi{padding:18px}
+.kpi strong{display:block;font-size:28px;letter-spacing:-.04em;color:#1b3338}
+.kpi small{color:#7c8c87;font-size:11px}
+.kpi .eyebrow{margin-bottom:6px}
+.table-wrap{overflow:auto}
+.data-table{width:100%;border-collapse:collapse;font-size:12px}
+.data-table th{text-align:left;color:#7c8c87;font-weight:700;font-size:11px;padding:10px;border-bottom:1px solid #e5ebe6;white-space:nowrap}
+.data-table td{padding:10px;border-bottom:1px solid #eef2ee;vertical-align:top}
+.data-table tr:hover td{background:#fafcfa}
+.todo{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid #eef2ee;font-size:13px}
+.todo .tag{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;background:#fff3df;color:#a8742d;border-radius:99px;padding:4px 9px}
+.funnel-row{display:grid;grid-template-columns:190px 1fr 140px;gap:14px;align-items:center;padding:9px 0;font-size:13px}
+.funnel-bar{height:12px;background:#edf2ee;border-radius:9px;overflow:hidden}
+.funnel-bar span{display:block;height:100%;background:#2f7a62}
+.qr svg{width:200px;height:200px;background:#fff;border:1px solid #e5ebe6;border-radius:12px;padding:8px}
+.secret{font-family:ui-monospace,monospace;font-size:13px;background:#f1f4f1;padding:8px 10px;border-radius:8px;word-break:break-all}
+.user-actions{display:flex;gap:6px;flex-wrap:wrap}
+.user-actions .btn{min-height:30px;padding:5px 9px;font-size:11px}
+.health-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:13px}
+.ok-dot,.ko-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.ok-dot{background:#2f9a62}.ko-dot{background:#c25a45}
+dialog.reason{border:0;border-radius:16px;padding:24px;max-width:420px;width:92%;box-shadow:0 20px 60px rgba(0,0,0,.2)}
+dialog.reason::backdrop{background:rgba(24,49,56,.4)}

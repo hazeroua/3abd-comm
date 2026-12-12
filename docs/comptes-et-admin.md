@@ -104,3 +104,22 @@ Navigation courte : **Vue d'ensemble · Parcours · Candidatures · Crédits et 
 6. **Paiement éventuel** : seulement après mesure de parcours réels, conformité du journal, rapprochement et politique de remboursement. La réussite de l'inscription libre ne suffit pas à ouvrir les ventes.
 
 **Définition de « prêt pour de vrais étudiants » :** inscription sans intervention, données et navigateur isolés, CV et candidature conservés après redémarrage, e-mails de compte délivrés, crédits exacts, sauvegarde restaurée en test, dashboard admin capable de signaler les incidents sans exposer les documents privés.
+
+## 7. État de la réalisation (décembre 2026)
+
+Fait : étapes 1, 2, 3 et 5. L'étape 4 (OpenClaw multi-utilisateur) reste à faire ; en attendant, l'agent est **réservé aux comptes que l'admin ouvre**.
+
+- **Comptes** : inscription libre avec consentement, adresse confirmée par lien à usage unique (24 h, jeton haché, dans le fragment `#jeton=` pour ne pas apparaître dans les journaux), Argon2id (m = 19 Mio, t = 2, p = 1), phrase de passe de 15 caractères minimum, refus des mots de passe courants, contenant l'adresse ou présents dans des fuites connues (Have I Been Pwned, k-anonymat). Réponses neutres à l'inscription, à la connexion et au mot de passe oublié. Limitation des tentatives par adresse IP et par adresse e-mail.
+- **Sessions** : jeton opaque haché en base, cookie `__Host-3abd` (Secure, HttpOnly, SameSite=Lax ; 7 jours d'inactivité, 30 jours maximum), jeton CSRF exigé sur toute action, requêtes d'un autre site refusées. Déconnexion de tous les appareils ; changement ou réinitialisation du mot de passe ferment les autres sessions.
+- **Compte** : profil de candidature (remplace le profil fictif), liste « Pour bien démarrer », export JSON, suppression définitive (données effacées, ligne anonyme gardée pour les statistiques).
+- **Données** : PostgreSQL pour `users`, `admins`, `sessions`, `email_tokens`, `admin_audit`, `events`, `email_log`. Chaque étudiant a son propre dossier `DATA_DIR/users/<id>/` (dossiers, CV, lettres, photo, crédits, profil) ; l'identifiant vient toujours de la session. Les coûts des modèles sont imputés au bon étudiant par un contexte asynchrone.
+- **Crédits** : solde par étudiant, bonus de bienvenue unique après confirmation de l'adresse, atomique, avec plafond global (`CREDIT_WELCOME_GLOBAL_CAP`).
+- **Migration** : au premier démarrage, les données du prototype sont sauvegardées dans `DATA_DIR/backups/` puis rattachées au compte de démonstration (adresse confirmée, agent ouvert).
+- **Admin** (`/admin`) : compte créé au démarrage, cookie séparé `__Host-3abd-admin` (SameSite=Strict, 30 min d'inactivité, 8 h maximum), double authentification TOTP obligatoire (enrôlement par QR code à la première connexion, secret chiffré AES-256-GCM, codes non réutilisables), nouvelle session après le second facteur. Sections : Vue d'ensemble (à traiter, indicateurs avec dénominateur, argent, santé), Parcours (entonnoir 7/30/90 jours et blocages), Candidatures, Crédits et coûts, Étudiants (adresses masquées), Journal. Actions avec motif obligatoire, toutes au journal : afficher une adresse, valider une adresse à la main, renvoyer l'e-mail, ouvrir ou fermer l'agent, offrir ou rembourser des crédits, suspendre ou réactiver. Chaque consultation est aussi journalisée.
+
+**Écarts assumés par rapport au plan**
+
+- Documents (CV, lettres, dossiers) encore en fichiers JSON par étudiant, pas en tables PostgreSQL : isolés par dossier, migration en base prévue avec l'étape 4.
+- Un seul navigateur pour l'agent : file commune ; le bureau distant et les captures ne sont visibles que par l'étudiant dont l'agent travaille ou qui a la main (connexion VNC coupée dès que le navigateur change d'étudiant). Les cookies des portails restent partagés dans ce navigateur : c'est la raison pour laquelle l'agent n'est ouvert qu'aux comptes choisis par l'admin.
+- Sans `RESEND_API_KEY`, aucun e-mail ne part : l'admin valide l'adresse à la main avec un motif, et le mot de passe oublié passe par l'équipe.
+- Pas encore de RLS PostgreSQL ni de MFA facultative pour les étudiants.
