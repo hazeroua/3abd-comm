@@ -156,6 +156,8 @@ Différence avec une installation locale : le Gateway est joignable depuis Inter
 | Interface de contrôle | `https://openclaw-production-1f3b94d0.up.railway.app` |
 | Télémétrie | coupée (`DO_NOT_TRACK=1`) |
 | Outils de l'agent | limités au navigateur : `tools.allow` est réappliqué dans la commande de démarrage à chaque lancement |
+| Chrome | `browser.noSandbox: true`, réappliqué au démarrage (voir ci-dessous) |
+| Modèle par défaut | `anthropic/claude-sonnet-5-5` (clé `ANTHROPIC_API_KEY` dans les variables Railway) |
 
 Le jeton `OPENCLAW_GATEWAY_TOKEN` a été généré par Railway : personne ne l'a vu en dehors de l'onglet *Variables* du service.
 
@@ -193,3 +195,5 @@ Pour la preuve technique (ticket #12), on compare au moins deux modèles sur les
 - Le Gateway consomme environ 1,3 Go de mémoire au démarrage : une VM de 1 Go ne suffit pas.
 - L'onboarding active le profil d'outils `full` sans prévenir clairement : le restreindre est obligatoire pour 3abd.
 - OpenClaw envoie de la télémétrie à `telemetry.openclaw.ai` par défaut.
+- Sur Railway, le template fait tourner le conteneur en root (pour écrire sur le volume). Chrome refuse alors de démarrer : `Running as root without --no-sandbox is not supported`. On active `browser.noSandbox`. Le bac à sable interne de Chrome est désactivé, c'est le conteneur qui isole. C'est acceptable pour la preuve avec un profil fictif. Avant un pilote avec de vrais étudiants, il faudra faire tourner OpenClaw sous un utilisateur non root et réactiver le bac à sable.
+- Un « redeploy » Railway réutilise les réglages du déploiement précédent : après un changement de commande de démarrage, il faut un nouveau déploiement complet.
