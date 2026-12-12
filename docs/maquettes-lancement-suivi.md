@@ -1,6 +1,6 @@
 # Jalon 1 — Maquettes du lancement et du suivi des agents
 
-Ces maquettes de basse fidélité décrivent **l'entrée et le suivi** du premier MVP. Elles montrent un stage fictif d'assistant marketing chez « Nova Conseil ». Les liens entre écrans permettent de parcourir le scénario dans GitHub. La revue finale du CV, de la lettre et des réponses est traitée par le [ticket #3](https://github.com/hazeroua/3abd-comm/issues/3).
+Ces maquettes de basse fidélité décrivent **l'entrée et le suivi** du premier MVP. Elles montrent un stage fictif d'assistant marketing chez « Nova Conseil ». Les liens entre écrans permettent de parcourir le scénario dans GitHub. Le parcours se poursuit dans les [maquettes de la revue et du résultat](maquettes-revue-resultat.md).
 
 ## Parcourir les écrans
 
@@ -18,7 +18,7 @@ flowchart LR
   E --> F[Reprise du même dossier]
   C --> H[Agent arrêté]
   F --> H
-  F --> R[À relire : ticket 3]
+  F --> R[À relire : maquettes de la revue]
 ```
 
 ## A. Coller l'offre
@@ -92,7 +92,7 @@ flowchart LR
 └──────────────────────────────────────────────────────────────┘
 ```
 
-Chaque entrée d'activité montre **action → changement observé**. Le badge reste `En cours` uniquement pendant qu'une tâche avance. Quand le portail demande un compte, l'écran passe à [D](#d-créer-un-compte) avec `Action requise` bien visible. Si la session s'interrompt, passer à [H](#h-agent-arrêté). Quand les documents et le formulaire sont prêts, passer à **À relire** (ticket #3).
+Chaque entrée d'activité montre **action → changement observé**. Le badge reste `En cours` uniquement pendant qu'une tâche avance. Quand le portail demande un compte, l'écran passe à [D](#d-créer-un-compte) avec `Action requise` bien visible. Si la session s'interrompt, passer à [H](#h-agent-arrêté). Quand les documents et le formulaire sont prêts, passer aux [écrans À relire](maquettes-revue-resultat.md#i-à-relire).
 
 La vue du navigateur doit être suffisamment récente pour expliquer l'étape affichée. Les champs secrets, codes et éléments sensibles sont masqués dans la vue et dans l'activité. La possibilité d'une vue réellement en direct sera vérifiée au jalon technique ; ces maquettes n'en supposent pas la faisabilité acquise.
 
@@ -163,7 +163,7 @@ La vue du navigateur doit être suffisamment récente pour expliquer l'étape af
 └──────────────────────────────────────────────────────────────┘
 ```
 
-Si la session n'est plus disponible, passer à [H](#h-agent-arrêté) et expliquer la reprise manuelle. Quand le CV, la lettre et les réponses sont stables, le dossier passe à **À relire**, objet du ticket #3.
+Si la session n'est plus disponible, passer à [H](#h-agent-arrêté) et expliquer la reprise manuelle. Quand le CV, la lettre et les réponses sont stables, le dossier passe aux [écrans À relire](maquettes-revue-resultat.md#i-à-relire).
 
 ## G. Offre inaccessible
 
@@ -236,4 +236,4 @@ La même information tient sur **une colonne** : titre et statut en haut, action
 | Action impossible à reprendre | Dossier préparé accessible et consigne de continuation manuelle. |
 | Envoi possiblement effectué | Statut **Envoi incertain**, jamais un bouton « Réessayer l'envoi ». |
 
-Les écrans de revue et de résultat seront ajoutés par le ticket #3. Les comportements réels d'OpenClaw, de la vue du navigateur et de la reprise doivent être éprouvés lors du jalon technique ; ce document est une maquette, pas une preuve d'implémentation.
+Le parcours se poursuit dans les [maquettes de la revue et du résultat](maquettes-revue-resultat.md). Les comportements réels d'OpenClaw, de la vue du navigateur et de la reprise doivent être éprouvés lors du jalon technique ; ce document est une maquette, pas une preuve d'implémentation.

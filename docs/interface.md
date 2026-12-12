@@ -2,7 +2,7 @@
 
 Le public initial est composé d'étudiants en commerce. L'interface doit guider une décision à la fois, employer des mots courants et laisser les détails techniques dans un journal accessible uniquement lorsque cela aide à résoudre un problème.
 
-Les [maquettes de lancement et de suivi](maquettes-lancement-suivi.md) montrent le premier parcours de basse fidélité, avec les textes des écrans et leurs transitions.
+Les [maquettes de lancement et de suivi](maquettes-lancement-suivi.md) et les [maquettes de revue et de résultat](maquettes-revue-resultat.md) montrent le parcours de basse fidélité, avec les textes des écrans et leurs transitions.
 
 ## Trois vues principales
 
