@@ -6,7 +6,7 @@ import { canonicalUrl } from './store.mjs';
 
 const ACTIVE = new Set(['running', 'sending']);
 
-export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4000, log = console.log }) {
+export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4000, resizeOnControl = true, log = console.log }) {
   const listeners = new Set();
   const live = new Map(); // id -> { capture, narration }
   const queue = [];
@@ -238,7 +238,7 @@ export function createOrchestrator({ store, gateway, profile, captureEveryMs = 4
     item.controlFrom = item.status === 'action' ? 'action' : item.status;
     setStatus(item, 'control');
     event(item, 'info', 'Tu as la main sur le navigateur. L’agent est en pause.');
-    try { await gateway.resize(VIEWPORT.width, VIEWPORT.height); } catch (error) { log(`[3abd] redimensionnement : ${error.message}`); }
+    if (resizeOnControl) { try { await gateway.resize(VIEWPORT.width, VIEWPORT.height); } catch (error) { log(`[3abd] redimensionnement : ${error.message}`); } }
     await refreshCapture(item.id);
   }
 

@@ -1,7 +1,7 @@
 // Client du Gateway OpenClaw : tours d'agent via /v1/responses (SSE) et captures via /tools/invoke.
 // Le jeton vient de l'environnement (référence de variable Railway) et n'est jamais journalisé.
 
-export function createGateway({ url, token, fetchImpl = fetch }) {
+export function createGateway({ url, token, profile = 'openclaw', fetchImpl = fetch }) {
   const base = String(url || '').replace(/\/$/, '');
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
 
@@ -68,7 +68,7 @@ export function createGateway({ url, token, fetchImpl = fetch }) {
     try {
       const response = await fetchImpl(`${base}/tools/invoke`, {
         method: 'POST', headers, signal: AbortSignal.timeout(20000),
-        body: JSON.stringify({ tool: 'browser', args: { action: 'screenshot', profile: 'openclaw' } }),
+        body: JSON.stringify({ tool: 'browser', args: { action: 'screenshot', profile } }),
       });
       if (!response.ok) {
         lastScreenshotError = `HTTP ${response.status} ${(await response.text().catch(() => '')).slice(0, 300)}`;
@@ -100,7 +100,7 @@ export function createGateway({ url, token, fetchImpl = fetch }) {
   async function browser(args, timeoutMs = 20000) {
     const response = await fetchImpl(`${base}/tools/invoke`, {
       method: 'POST', headers, signal: AbortSignal.timeout(timeoutMs),
-      body: JSON.stringify({ tool: 'browser', args: { profile: 'openclaw', ...args } }),
+      body: JSON.stringify({ tool: 'browser', args: { profile, ...args } }),
     });
     const json = await response.json().catch(() => ({}));
     if (!response.ok || json.ok === false) throw new Error(json?.error?.message || `HTTP ${response.status}`);

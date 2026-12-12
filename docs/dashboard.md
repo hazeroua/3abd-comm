@@ -40,6 +40,25 @@ Mécanisme vérifié sur un vrai Gateway OpenClaw : l'agent atteint les outils 3
 
 **Limite connue :** pendant le remplissage, l'agent garde techniquement accès au bouton d'envoi. Le respect de la consigne est mesuré sur chaque portail testé (ticket #20).
 
+## Bureau distant (navigateur avec écran)
+
+L'agent ne pilote plus le Chrome interne et sans écran d'OpenClaw, mais un Chrome qui tourne dans un écran virtuel, dans un service séparé `browser` (dossier `browser/`) :
+
+```mermaid
+flowchart LR
+    E["Étudiant"] -->|HTTPS + mot de passe<br/>page noVNC et WebSocket| D["3abd-dashboard"]
+    D -->|réseau privé :6080| B["browser<br/>Xvfb + Chrome + x11vnc + noVNC"]
+    G["OpenClaw"] -->|CDP via relais :9223| B
+```
+
+- **OpenClaw** se connecte à ce Chrome en CDP (profil `bureau`, `cdpUrl: http://browser.railway.internal:9223`). Un petit relais (`browser/cdp-proxy.py`) est nécessaire, car Chrome refuse les requêtes DevTools dont l'en-tête Host n'est pas `localhost`.
+- **L'étudiant** voit ce même Chrome **en vidéo** (noVNC en vue seule) pendant que l'agent travaille, et le pilote dans un **modal plein écran** quand il prend la main : souris, molette, sélection et clavier, comme sur sa machine.
+- Le bureau n'est jamais exposé publiquement : le dashboard relaie la page noVNC et son WebSocket seulement pour une session connectée (test `vnc.test.mjs`).
+- Le profil Chrome est sur un volume : cookies et connexions aux portails survivent aux redémarrages.
+- Clavier : `x11vnc -add_keysyms` fait passer les accents d'un clavier AZERTY. Limite connue : une majuscule accentuée peut arriver en minuscule.
+
+Sans `BROWSER_VNC_URL`, le dashboard revient au mode précédent (captures et gestes par l'API de l'outil navigateur).
+
 ## Prise de main
 
 L'étudiant peut piloter lui-même le navigateur de l'agent depuis le dashboard, à tout moment avant l'envoi : pendant que l'agent travaille, quand il est arrêté, quand il attend une action, ou pendant la relecture pour corriger un champ.
@@ -68,6 +87,8 @@ OPENCLAW_GATEWAY_URL=http://127.0.0.1:18990 OPENCLAW_GATEWAY_TOKEN=test-token no
 | `DASHBOARD_PASSWORD` | généré par Railway (onglet *Variables*) |
 | `SESSION_SECRET` | généré par Railway |
 | `DATA_DIR` | `/data` (volume) |
+| `OPENCLAW_BROWSER_PROFILE` | `bureau` |
+| `BROWSER_VNC_URL` | `http://${{browser.RAILWAY_PRIVATE_DOMAIN}}:6080` |
 
 Côté OpenClaw, la commande de démarrage active aussi `gateway.http.endpoints.responses.enabled`.
 
