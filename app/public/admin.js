@@ -23,7 +23,7 @@ async function api(path, { method = 'GET', body } = {}) {
 
 function showLogin(error = '') {
   nav.hidden = true; logoutButton.hidden = true;
-  root.innerHTML = `<section class="card card-pad auth-card"><h1 class="section-title">Connexion admin</h1><form id="login"><div class="field"><label for="a-email">E-mail</label><input id="a-email" name="email" type="email" autocomplete="username" required></div><div class="field"><label for="a-pw">Mot de passe</label><input id="a-pw" name="password" type="password" autocomplete="current-password" required></div>${error ? `<div class="alert alert-error">${safe(error)}</div>` : ''}<button class="btn btn-primary btn-block">Continuer →</button></form></section>`;
+  root.innerHTML = `<section class="card card-pad auth-card"><h1 class="section-title">Connexion admin</h1><form id="login"><div class="field"><label for="a-email">E-mail ou identifiant</label><input id="a-email" name="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></div><div class="field"><label for="a-pw">Mot de passe</label><input id="a-pw" name="password" type="password" autocomplete="current-password" required></div>${error ? `<div class="alert alert-error">${safe(error)}</div>` : ''}<button class="btn btn-primary btn-block">Continuer →</button></form></section>`;
 }
 async function showMfa(mode, error = '') {
   nav.hidden = true; logoutButton.hidden = false;
