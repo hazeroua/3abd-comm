@@ -19,10 +19,13 @@ export function createGateway({ url, token, profile = 'openclaw', fetchImpl = fe
 
   // Lance un tour d'agent. onText reçoit le texte au fil de l'eau.
   // Retourne { responseId, text, calls: [{ name, callId, args }] }.
-  async function runTurn({ user, instructions, input, previousResponseId, tools, onText, signal }) {
+  async function runTurn({ user, instructions, input, previousResponseId, tools, onText, signal, model, effort }) {
     const body = { model: 'openclaw', stream: true, user, instructions, tools, input };
+    // OpenClaw ignore le champ Responses `reasoning` ; la directive en tête du message est prise en charge.
+    if (effort && effort !== 'auto' && typeof body.input === 'string') body.input = `/think:${effort}\n${body.input}`;
     if (previousResponseId) body.previous_response_id = previousResponseId;
-    const response = await fetchImpl(`${base}/v1/responses`, { method: 'POST', headers, body: JSON.stringify(body), signal });
+    const requestHeaders = model ? { ...headers, 'x-openclaw-model': model } : headers;
+    const response = await fetchImpl(`${base}/v1/responses`, { method: 'POST', headers: requestHeaders, body: JSON.stringify(body), signal });
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
       throw new Error(`Gateway HTTP ${response.status} ${detail.slice(0, 300)}`);
@@ -58,7 +61,7 @@ export function createGateway({ url, token, profile = 'openclaw', fetchImpl = fe
         }
       }
     }
-    onUsage?.({ id: result.responseId, model: result.usage?.model || modelForPricing || 'inconnu', usage: result.usage, source: 'openclaw' });
+    onUsage?.({ id: result.responseId, model: result.usage?.model || model || modelForPricing || 'inconnu', usage: result.usage, source: 'openclaw' });
     return result;
   }
 

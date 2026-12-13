@@ -7,6 +7,7 @@ import { inspectCvPdf } from './ats.mjs';
 import { readCvSource, fixIdentity } from './cv-source.mjs';
 import { INSTRUCTIONS, TOOLS, fillPrompt, SUBMIT_ORDER, releasePrompt } from './agent-contract.mjs';
 import { canonicalUrl } from './store.mjs';
+import { quote } from './models.mjs';
 
 const ACTIVE = new Set(['running', 'sending']);
 
@@ -27,7 +28,7 @@ export function createLane() {
   return lane;
 }
 
-export function createOrchestrator({ store, gateway, profile, cvService = null, browserFiles = null, photoService = null, credits = null, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
+export function createOrchestrator({ store, gateway, profile, cvService = null, browserFiles = null, photoService = null, credits = null, modelSettings = null, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
   const listeners = new Set();
   const live = new Map(); // id -> { capture, narration }
   const me = {};
@@ -47,8 +48,10 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   function reserveNavigation(item) {
     if (!credits || item.creditNavigationKey) return;
     const key = `navigation:${item.id}:${randomUUID()}`;
-    credits.reserve(key, 190, 'Navigation de l’offre par OpenClaw', 'navigation');
-    item.creditNavigationKey = key; item.creditMaxMicroUsd = 1_200_000; item.creditExtras = [];
+    const choice = modelSettings?.forStage('browser') || { model: 'anthropic/claude-sonnet-5-5', effort: 'auto' };
+    const units = quote('browser', choice);
+    credits.reserve(key, units, `Navigation OpenClaw · ${choice.model}`, 'navigation');
+    item.creditNavigationKey = key; item.modelChoiceBrowser = { ...choice }; item.creditMaxMicroUsd = Math.round(1_200_000 * units / 190); item.creditExtras = [];
     store.save();
   }
   function settleNavigation(item, success) {
@@ -179,8 +182,9 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     try {
       if (item.creditBudgetReached && credits) {
         const key = `navigation-extra:${item.id}:${randomUUID()}`;
-        credits.reserve(key, 100, 'Poursuite de la navigation', 'navigation-extra');
-        item.creditExtras.push(key); item.creditMaxMicroUsd += 500_000; item.creditBudgetReached = false; store.save();
+        const units = Math.ceil(100 * quote('browser', item.modelChoiceBrowser || modelSettings?.forStage('browser') || { model: 'anthropic/claude-sonnet-5-5', effort: 'auto' }) / 190);
+        credits.reserve(key, units, `Poursuite de la navigation · ${item.modelChoiceBrowser?.model || 'anthropic/claude-sonnet-5-5'}`, 'navigation-extra');
+        item.creditExtras.push(key); item.creditMaxMicroUsd += Math.round(500_000 * units / 100); item.creditBudgetReached = false; store.save();
       } else reserveNavigation(item);
     } catch (error) { return { error: error.message, missing: error.missing }; }
     setStatus(item, 'queued');
@@ -216,12 +220,14 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   }
 
   async function turn(item, input, signal, continueResponse = true) {
-    if (credits && item.creditNavigationKey && credits.operationUsage(item.creditNavigationKey).microUsd >= (item.creditMaxMicroUsd || 1_200_000)) {
+    const spentMicroUsd = credits && item.creditNavigationKey ? [item.creditNavigationKey, ...(item.creditExtras || [])].reduce((sum, key) => sum + credits.operationUsage(key).microUsd, 0) : 0;
+    if (credits && item.creditNavigationKey && spentMicroUsd >= (item.creditMaxMicroUsd || 1_200_000)) {
       const error = new Error('Budget de navigation atteint.'); error.code = 'CREDIT_BUDGET'; throw error;
     }
     let pending = '';
     const result = await gateway.runTurn({
       user: `3abd:${item.session || item.id}`, instructions: INSTRUCTIONS, tools: TOOLS, input, signal,
+      ...(item.modelChoiceBrowser || {}),
       previousResponseId: continueResponse ? item.responseId : null,
       onText(delta) {
         pending += delta;
@@ -366,7 +372,7 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
       const styleCv = verifiedCvs.find(cv => cv.id === item.cv?.verdict?.cv_id && cv.origine === 'depose') || verifiedCvs.find(cv => cv.origine === 'depose') || verifiedCvs[0];
       if (item.cv?.generation === 'en_cours') return { error: 'Une génération est déjà en cours.' };
       const creditKey = `cv-adapte:${item.id}:${randomUUID()}`;
-      try { credits?.reserve(creditKey, 20, 'CV adapté à l’offre', 'cv-adapte'); }
+      try { credits?.reserve(creditKey, modelSettings ? quote('cv_write', modelSettings.forStage('cv_write')) : 20, `CV adapté à l’offre · ${modelSettings?.forStage('cv_write').model || 'anthropic/claude-sonnet-5-5'}`, 'cv-adapte'); }
       catch (error) { return { error: error.message, missing: error.missing }; }
       item.cv = { ...(item.cv || {}), generation: 'en_cours', erreurGeneration: null };
       event(item, 'info', 'Génération d’un CV adapté à l’offre…'); store.save(); notify(item);

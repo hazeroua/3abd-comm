@@ -11,7 +11,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const secret = () => randomBytes(32).toString('base64url');
 
 // Commande de démarrage d'OpenClaw dans une cellule : outils limités au navigateur de la cellule.
-export function agentStartCommand({ browserHost, model }) {
+export function agentStartCommand({ browserHost, model, qwenEnabled = false }) {
   const oc = 'node /app/openclaw.mjs';
   const profile = `{\\"cdpUrl\\":\\"http://${browserHost}:9223\\",\\"attachOnly\\":true}`;
   return `/bin/sh -c "set -f; mkdir -p /data/.openclaw /data/workspace; `
@@ -24,6 +24,7 @@ export function agentStartCommand({ browserHost, model }) {
     + `${oc} config set browser.profiles.bureau '${profile}' --strict-json; `
     + `${oc} config set browser.defaultProfile bureau; `
     + `${oc} config set browser.ssrfPolicy.allowedHostnames '[\\"${browserHost}\\"]' --strict-json; `
+    + (qwenEnabled ? `${oc} plugins install @openclaw/qwen-provider; ${oc} config set models.providers.qwen.baseUrl https://dashscope-intl.aliyuncs.com/compatible-mode/v1; ` : '')
     + `${oc} models set ${model} || true; `
     + `exec tini -s -- node /app/docker-entrypoint.mjs node openclaw.mjs gateway --bind lan --port 8080"`;
 }
@@ -35,6 +36,7 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
     image: env.CELL_AGENT_IMAGE || 'ghcr.io/openclaw/openclaw:2026.12.10-browser',
     model: env.CELL_AGENT_MODEL || 'anthropic/claude-sonnet-5-5',
     apiKeyRef: env.CELL_ANTHROPIC_KEY_REF || '${{OpenClaw.ANTHROPIC_API_KEY}}',
+    extraKeys: Object.fromEntries([['OPENAI_API_KEY', env.CELL_OPENAI_KEY_REF], ['DEEPSEEK_API_KEY', env.CELL_DEEPSEEK_KEY_REF], ['QWEN_API_KEY', env.CELL_QWEN_KEY_REF]].filter(([, value]) => Boolean(value))),
     idleMs: Number(env.CELL_IDLE_STOP_MIN || 30) * 60_000,
     maxAwake: Number(env.CELL_MAX_AWAKE || 3),
     maxCells: Number(env.CELL_MAX_TOTAL || 50),
@@ -139,12 +141,12 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
       }
       if (!cell.agentServiceId) {
         const service = await railway.createService({ name: `${cell.name}-agent`, source: { image: settings.image }, variables: {
-          ANTHROPIC_API_KEY: settings.apiKeyRef, OPENCLAW_GATEWAY_TOKEN: sealer.open(cell.gatewayToken), OPENCLAW_GATEWAY_PORT: '8080', PORT: '8080',
+          ANTHROPIC_API_KEY: settings.apiKeyRef, ...settings.extraKeys, OPENCLAW_GATEWAY_TOKEN: sealer.open(cell.gatewayToken), OPENCLAW_GATEWAY_PORT: '8080', PORT: '8080',
           OPENCLAW_STATE_DIR: '/data/.openclaw', OPENCLAW_WORKSPACE_DIR: '/data/workspace', DO_NOT_TRACK: '1', RAILWAY_RUN_UID: '0', RAILWAY_HEALTHCHECK_TIMEOUT_SEC: '600',
           OPENCLAW_RAILWAY_GATEWAY: JSON.stringify({ mode: 'local', publicOrigin: settings.publicOrigin, trustedProxies: ['100.64.0.0/10'] }),
         } });
         cell.agentServiceId = service.id; await save(userId, cell);
-        await railway.updateInstance(service.id, { startCommand: agentStartCommand({ browserHost: cell.browserHost, model: settings.model }), healthcheckPath: '/healthz' });
+        await railway.updateInstance(service.id, { startCommand: agentStartCommand({ browserHost: cell.browserHost, model: settings.model, qwenEnabled: Boolean(settings.extraKeys.QWEN_API_KEY) }), healthcheckPath: '/healthz' });
         await railway.setLimits(service.id, { memoryGB: 3 });
         cell.agentVolumeId = await railway.createVolume(service.id, '/data'); await save(userId, cell);
         await railway.deploy(service.id);
@@ -172,6 +174,12 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
     if (!cell || !['ready', 'stopped'].includes(cell.status)) throw new Error('Ta machine n’est pas encore prête.');
     const rt = runtimes.get(userId) || runtimeFromCell(cell);
     runtimes.set(userId, rt);
+    // Les machines créées avant l'ajout d'un fournisseur reçoivent ses références au réveil.
+    if (Object.keys(settings.extraKeys).length && cell.agentServiceId && !cell.modelKeysSynced) {
+      if (settings.extraKeys.QWEN_API_KEY) await railway.updateInstance(cell.agentServiceId, { startCommand: agentStartCommand({ browserHost: cell.browserHost, model: settings.model, qwenEnabled: true }) });
+      await railway.upsertVariables(cell.agentServiceId, settings.extraKeys, false);
+      cell.modelKeysSynced = true; await save(userId, cell);
+    }
     if (await healthy(rt)) { rt.awake = true; return rt; }
     await makeRoom(userId);
     for (const serviceId of [cell.browserServiceId, cell.agentServiceId]) {

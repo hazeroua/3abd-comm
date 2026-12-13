@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-// Barème pilote mono-utilisateur. Les achats restent désactivés tant que les comptes
-// et le registre transactionnel de production ne sont pas disponibles.
+// Barème de référence du pilote ; les prix choisis par modèle sont calculés dans models.mjs.
+// Les achats restent désactivés tant que le registre transactionnel de production n'est pas disponible.
 export const CREDIT_PRICE = Object.freeze({ cvFiche: 10, cvTexte: 20, cvAdapte: 20, lettre: 30, lettreRevisionExtra: 10, retourGlobalExtra: 5, navigation: 190 });
 export const CREDIT_PACKS = Object.freeze([
   { id: 'decouverte', credits: 500, cents: 590, label: 'Découverte' },
@@ -14,11 +14,13 @@ const now = () => new Date().toISOString();
 const money = (input, output, rate) => Math.round(input * rate.input + output * rate.output); // micro-USD, taux par MTok
 const RATES = [
   [/claude-sonnet-5-5/i, { input: 2, output: 10 }],
+  [/claude-opus-5(?:$|[^.\d])/i, { input: 5, output: 25 }],
   [/claude-haiku-4-5/i, { input: 1, output: 5 }],
   [/gpt-5\.4-mini/i, { input: 0.75, output: 4.5 }],
   [/gpt-5\.2/i, { input: 1.75, output: 14 }],
   [/deepseek-flash/i, { input: 0.3, output: 1.2 }], // pointe : calcul conservateur
   [/deepseek-v4-pro/i, { input: 1.32, output: 3.96 }],
+  [/qwen3\.5-plus/i, { input: 0.6, output: 3.2 }], // estimation conservatrice, tarif régional à confirmer
 ];
 
 export function createCredits(store, { welcomeCredits = 250 } = {}) {

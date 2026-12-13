@@ -48,6 +48,21 @@ test('santé : agent connecté', async () => {
   assert.equal(credit.json.paymentsAvailable, false);
 });
 
+test('choix du modèle : prix recalculé et préférence conservée pour le compte', async () => {
+  const first = await api('/api/models');
+  assert.equal(first.status, 200);
+  assert.equal(first.json.choices.browser.model, 'anthropic/claude-sonnet-5-5');
+  assert.equal(first.json.available.cv_read['deepseek/deepseek-flash'], false);
+  assert.equal((await api('/api/models', { stage: 'cv_read', model: 'deepseek/deepseek-flash', effort: 'auto' })).status, 400);
+  const chosen = await api('/api/models', { stage: 'browser', model: 'anthropic/claude-opus-5', effort: 'high' });
+  assert.equal(chosen.status, 200);
+  const quote = (await api('/api/credits')).json.prices.navigation;
+  assert.ok(quote > 190);
+  assert.equal((await api('/api/models')).json.choices.browser.effort, 'high');
+  await api('/api/models', { stage: 'browser', model: 'anthropic/claude-sonnet-5-5', effort: 'auto' });
+  assert.equal((await api('/api/credits')).json.prices.navigation, 190);
+});
+
 test('bibliothèque vide : CV à revoir, puis continuer sans CV', async () => {
   const created = await api('/api/applications', { url: 'https://portail.test/vide/0' });
   const cv = await waitFor(created.json.id, ['cv']);
