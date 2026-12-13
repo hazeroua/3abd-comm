@@ -4,6 +4,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { renderCvPdf as renderPdf } from './cv.mjs';
 import { inspectCvPdf } from './ats.mjs';
+import { readCvSource, fixIdentity } from './cv-source.mjs';
 import { INSTRUCTIONS, TOOLS, fillPrompt, SUBMIT_ORDER, releasePrompt } from './agent-contract.mjs';
 import { canonicalUrl } from './store.mjs';
 
@@ -344,6 +345,8 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
       if (!cvService) return { error: 'Génération indisponible (modèle non configuré).' };
       const verifiedCvs = store.cvs().filter(cv => cv.ficheValidee && cv.fiche?.faits?.length);
       if (!verifiedCvs.length) return { error: 'Vérifie d’abord la fiche et les faits d’au moins un CV dans « Mes CV ».' };
+      // Le CV de référence donne le style (et la photo) de la nouvelle version : celui choisi pour l'offre, sinon un CV déposé.
+      const styleCv = verifiedCvs.find(cv => cv.id === item.cv?.verdict?.cv_id && cv.origine === 'depose') || verifiedCvs.find(cv => cv.origine === 'depose') || verifiedCvs[0];
       if (item.cv?.generation === 'en_cours') return { error: 'Une génération est déjà en cours.' };
       const creditKey = `cv-adapte:${item.id}:${randomUUID()}`;
       try { credits?.reserve(creditKey, 20, 'CV adapté à l’offre', 'cv-adapte'); }
@@ -352,10 +355,17 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
       event(item, 'info', 'Génération d’un CV adapté à l’offre…'); store.save(); notify(item);
       (async () => {
         try {
-          const content = await (credits ? credits.run(creditKey, () => cvService.generate({ offre: item.offre, cvs: verifiedCvs, verdict: item.cv?.verdict, instructions: String(body.instructions || '').slice(0, 800) })) : cvService.generate({ offre: item.offre, cvs: verifiedCvs, verdict: item.cv?.verdict, instructions: String(body.instructions || '').slice(0, 800) }));
-          const photo = body.avecPhoto && photoService ? photoService.read(body.photoVariante === 'processed' ? 'processed' : 'original') : null;
-          if (body.avecPhoto && !photo) throw new Error('Photo introuvable : ajoute-la dans « Mes CV » ou génère sans photo.');
-          const cv = await addGeneratedCv(content, item.offre, photo);
+          const work = async () => {
+            await ensureCvSource(styleCv);
+            return cvService.generate({ offre: item.offre, cvs: verifiedCvs, verdict: item.cv?.verdict, instructions: String(body.instructions || '').slice(0, 800) });
+          };
+          const content = await (credits ? credits.run(creditKey, work) : work());
+          const style = styleCv?.fiche?.style || null;
+          // Sans choix explicite (case absente), la photo suit le CV d'origine : présente s'il en avait une.
+          const wantPhoto = body.photoChoix ? Boolean(body.avecPhoto) : style?.photo !== false && Boolean(photoService?.state().presente);
+          const photo = wantPhoto && photoService ? photoService.read(body.photoVariante === 'processed' ? 'processed' : 'original') : null;
+          if (wantPhoto && !photo) throw new Error('Photo introuvable : ajoute-la dans « Mes CV » ou génère sans photo.');
+          const cv = await addGeneratedCv(content, item.offre, photo, style);
           item.cv = { ...item.cv, generation: 'fini', proposition: { cvId: cv.id, nonInclus: content.non_inclus || [] } };
           credits?.capture(creditKey);
           event(item, 'info', `CV généré : « ${cv.nom} ». Aperçu disponible.`);
@@ -372,17 +382,43 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   }
 
   // ——— Bibliothèque ———
+  // Lecture du PDF d'origine : coordonnées exactes, couleur de fond et photo (gardée comme photo de l'étudiant
+  // s'il n'en a pas encore). Faite à l'import, ou à la première génération pour les CV importés avant.
+  async function applyCvSource(fiche, buffer) {
+    const source = await readCvSource(buffer);
+    if (fiche) {
+      fiche.identite = fixIdentity(fiche.identite, source);
+      if (fiche.style && source.background) {
+        if (!fiche.style.couleur_laterale || fiche.style.couleur_laterale === fiche.style.couleur_fond) fiche.style.couleur_laterale = source.background;
+        fiche.style.couleur_fond = source.background;
+      }
+      if (fiche.style && source.photo) fiche.style.photo = true;
+      fiche.sourceLue = true;
+    }
+    if (source.photo && photoService && !photoService.state().presente) {
+      try { await photoService.upload(source.photo); } catch { /* photo trop petite ou illisible : on l'ignore */ }
+    }
+    return source;
+  }
+  async function ensureCvSource(cv) {
+    if (!cv || cv.origine !== 'depose' || cv.fiche?.sourceLue) return;
+    let buffer; try { buffer = readFileSync(store.cvPath(cv.id)); } catch { return; }
+    if (!cv.fiche.style && cvService.describeStyle) cv.fiche.style = await cvService.describeStyle(buffer.toString('base64'));
+    await applyCvSource(cv.fiche, buffer);
+    store.save();
+  }
   async function addCvFromPdf(nom, buffer) {
     if (!buffer.subarray(0, 4).equals(Buffer.from('%PDF'))) throw new Error('Le fichier n’est pas un PDF.');
     if (buffer.length > 5 * 1024 * 1024) throw new Error('PDF trop lourd (5 Mo maximum).');
     const diagnostic = await inspectCvPdf(buffer);
     const fiche = cvService ? await cvService.describe(buffer.toString('base64')) : null;
+    await applyCvSource(fiche, buffer);
     return store.addCv({ id: randomUUID(), nom: String(nom || fiche?.titre || 'Mon CV').slice(0, 80), origine: 'depose', ajouteLe: now(), taille: buffer.length, fiche, ficheValidee: false, diagnostic }, buffer);
   }
-  async function addGeneratedCv(content, offre, photo = null) {
-    const buffer = await renderPdf(content, offre?.langue === 'en' ? 'en' : 'fr', photo);
+  async function addGeneratedCv(content, offre, photo = null, style = null) {
+    const buffer = await renderPdf(content, offre?.langue === 'en' ? 'en' : 'fr', photo, style);
     const faits = [...(content.experiences || []).flatMap(e => [`${e.poste} — ${e.organisation} (${e.dates})`, ...(e.puces || [])]), ...(content.formations || []).flatMap(f => [`${f.intitule} — ${f.etablissement} (${f.dates})`, ...(f.details || [])])];
-    const fiche = { titre: content.titre, resume: content.profil, postes_vises: [offre?.intitule].filter(Boolean), points_forts: [], competences: content.competences || [], langue: offre?.langue === 'en' ? 'en' : 'fr', niveau: '', longueur_pages: 1, faits, identite: { prenom_nom: content.nom, ...content.contact } };
+    const fiche = { titre: content.titre, resume: content.profil, postes_vises: [offre?.intitule].filter(Boolean), points_forts: [], competences: content.competences || [], langue: offre?.langue === 'en' ? 'en' : 'fr', niveau: '', longueur_pages: 1, faits, identite: { prenom_nom: content.nom, ...content.contact }, style, sourceLue: true };
     return store.addCv({ id: randomUUID(), nom: `${content.titre || 'CV adapté'} · ${offre?.entreprise || ''}`.trim().slice(0, 80), origine: 'genere', ajouteLe: now(), fiche, ficheValidee: false, contenu: content, avecPhoto: Boolean(photo), diagnostic: await inspectCvPdf(buffer) }, buffer);
   }
   async function addCvFromText(nom, text) {

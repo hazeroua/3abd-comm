@@ -1,9 +1,27 @@
 // Rubrique « Mes CV » : fiches descriptives, verdict par offre, génération sans invention, mise en page PDF.
-import PDFDocument from 'pdfkit';
 
 const str = { type: 'string' };
 const list = { type: 'array', items: { type: 'string' } };
 const obj = (properties, required) => ({ type: 'object', properties, required: required || Object.keys(properties), additionalProperties: false });
+
+// Apparence du CV d'origine : la version générée la reprend (disposition, couleurs, polices, titres).
+const hex = { type: 'string', description: 'Couleur hexadécimale #rrggbb' };
+const SECTIONS = ['profil', 'contact', 'experiences', 'formations', 'projets', 'engagements', 'competences', 'langues', 'certifications'];
+const STYLE_FIELD = obj({
+  disposition: { type: 'string', enum: ['une_colonne', 'deux_colonnes'] },
+  colonne_laterale: { type: 'string', enum: ['gauche', 'droite', 'aucune'] },
+  couleur_fond: { ...hex, description: 'Fond de la page (#ffffff si blanc)' },
+  couleur_laterale: { ...hex, description: 'Fond de la colonne latérale (identique au fond de page s’il n’y a pas d’aplat)' },
+  couleur_titres: hex, couleur_texte: hex,
+  police_nom: { type: 'string', enum: ['serif', 'sans'], description: 'Police du nom : serif (à empattements) ou sans' },
+  police_titres: { type: 'string', enum: ['serif', 'sans'] },
+  titres_majuscules: { type: 'boolean', description: 'Titres des expériences en MAJUSCULES' },
+  separateur_colonnes: { type: 'boolean', description: 'Trait vertical entre les colonnes' },
+  photo: { type: 'boolean', description: 'Le CV contient une photo de l’étudiant' },
+  sections_laterales: { type: 'array', items: { type: 'string', enum: SECTIONS }, description: 'Sections placées dans la colonne latérale, dans l’ordre' },
+  ordre_principal: { type: 'array', items: { type: 'string', enum: SECTIONS }, description: 'Sections de la colonne principale, dans l’ordre' },
+  titres_sections: obj(Object.fromEntries(SECTIONS.map(k => [k, { ...str, description: 'Titre utilisé dans le CV, vide si absent' }]))),
+});
 
 const FICHE_SCHEMA = obj({
   titre: { ...str, description: 'Nom court du CV, ex. « CV marketing digital »' },
@@ -13,7 +31,8 @@ const FICHE_SCHEMA = obj({
   niveau: { ...str, description: 'Niveau d’études et d’expérience' },
   longueur_pages: { type: 'integer' },
   faits: { type: 'array', description: 'Tous les faits vérifiables du CV, un par entrée, avec dates quand elles existent', items: str },
-  identite: obj({ prenom_nom: str, email: str, telephone: str, ville: str }),
+  identite: obj({ prenom_nom: str, email: { ...str, description: 'Recopié caractère par caractère ; un tiret en fin de ligne fait partie de l’adresse' }, telephone: str, ville: str, liens: { ...list, description: 'GitHub, LinkedIn, portfolio : adresses exactes' } }),
+  style: STYLE_FIELD,
 });
 
 const VERDICT_SCHEMA = obj({
@@ -24,12 +43,16 @@ const VERDICT_SCHEMA = obj({
   manquants: { ...list, description: 'Compétences ou éléments demandés par l’offre absents des CV' },
 });
 
+const ref = { type: 'array', items: { type: 'integer' } };
 const CV_SCHEMA = obj({
   nom: str, titre: { ...str, description: 'Titre du CV, adapté à l’offre' },
-  contact: obj({ email: str, telephone: str, ville: str }),
+  contact: obj({ email: str, telephone: str, ville: str, liens: list }),
   profil: { ...str, description: 'Accroche de 2 à 3 lignes' },
   formations: { type: 'array', items: obj({ intitule: str, etablissement: str, dates: str, details: list, sources: { type: 'array', items: { type: 'integer' } } }) },
   experiences: { type: 'array', items: obj({ poste: str, organisation: str, dates: str, puces: list, sources: { type: 'array', items: { type: 'integer' } } }) },
+  projets: { type: 'array', items: obj({ nom: str, contexte: { ...str, description: 'Cadre : année, cours, équipe' }, description: str, sources: ref }) },
+  engagements: { type: 'array', items: obj({ role: str, organisation: str, dates: str, sources: ref }) },
+  certifications: list,
   competences: list, langues: list,
   non_inclus: { ...list, description: 'Éléments demandés par l’offre mais absents des faits : jamais ajoutés au CV' },
 });
@@ -48,6 +71,9 @@ const GENERATE_SYSTEM = `Tu rédiges un CV d'une page pour un étudiant en écol
 RÈGLE ABSOLUE : tu n'utilises QUE les faits numérotés fournis. Tu peux choisir, ordonner, regrouper et reformuler, mais jamais ajouter une compétence, une expérience, un chiffre, une date ou un diplôme absent des faits.
 Pour chaque formation et expérience, indique dans « sources » les numéros des faits utilisés.
 Liste dans « non_inclus » ce que l'offre demande et que les faits ne contiennent pas.
+Garde toutes les rubriques utiles des faits : expériences, formation, projets, engagements associatifs, certifications, compétences, langues. Un CV d'une page reste l'objectif : raccourcis les phrases plutôt que de supprimer une rubrique entière.
+N'écris JAMAIS dans le CV ce qui manque au candidat (pas de « sans expérience en… ») : cela va uniquement dans « non_inclus ».
+Coordonnées : recopie exactement celles de l'identité (e-mail, téléphone, liens), sans les modifier.
 Langue du CV : celle de l'offre. Style sobre et percutant, verbes d'action, puces courtes.`;
 
 export function createCvService({ llm }) {
@@ -79,6 +105,16 @@ export function createCvService({ llm }) {
     return { facts, identite };
   }
 
+  // CV importés avant la lecture du style : on l'analyse à la demande.
+  async function describeStyle(pdfBase64) {
+    const { result } = await llm.json({
+      system: 'Tu décris la mise en page d’un CV pour la reproduire : disposition, couleurs (hexadécimal), polices, ordre des sections et leurs titres exacts. Ne décris pas le contenu.',
+      name: 'style_cv', description: 'Apparence du CV', schema: STYLE_FIELD,
+      content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdfBase64 } }, { type: 'text', text: 'Décris l’apparence de ce CV.' }],
+    });
+    return result;
+  }
+
   async function generate({ offre, cvs, verdict, instructions }) {
     const { facts, identite } = factsOf(cvs);
     if (!facts.length) throw new Error('Aucun fait dans la bibliothèque : ajoute d’abord un CV.');
@@ -88,6 +124,8 @@ export function createCvService({ llm }) {
     });
     const problems = checkSources(result, facts.length);
     if (problems.length) throw new Error(`CV généré refusé (sources invalides : ${problems.join(', ')}).`);
+    // Les coordonnées viennent de la fiche vérifiée, jamais d'une réécriture du modèle.
+    if (identite) result.contact = { email: identite.email || '', telephone: identite.telephone || '', ville: identite.ville || '', liens: identite.liens || [] };
     return result;
   }
 
@@ -100,13 +138,13 @@ export function createCvService({ llm }) {
     return result;
   }
 
-  return { describe, evaluate, generate, fromText, factsOf };
+  return { describe, describeStyle, evaluate, generate, fromText, factsOf };
 }
 
 // Chaque formation et expérience doit citer des faits existants.
 export function checkSources(cv, factCount) {
   const problems = [];
-  for (const [kind, items] of [['formation', cv.formations || []], ['expérience', cv.experiences || []]]) {
+  for (const [kind, items] of [['formation', cv.formations || []], ['expérience', cv.experiences || []], ['projet', cv.projets || []], ['engagement', cv.engagements || []]]) {
     items.forEach((item, index) => {
       const sources = item.sources || [];
       if (!sources.length) problems.push(`${kind} ${index + 1} sans source`);
@@ -116,39 +154,4 @@ export function checkSources(cv, factCount) {
   return problems;
 }
 
-// Mise en page fixe d'une page : le rendu ne dépend pas du modèle.
-export function renderCvPdf(cv, lang = 'fr', photo = null) {
-  const L = lang === 'en' ? { exp: 'Experience', edu: 'Education', skills: 'Skills', langs: 'Languages' } : { exp: 'Expériences', edu: 'Formation', skills: 'Compétences', langs: 'Langues' };
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margins: { top: 46, bottom: 40, left: 52, right: 52 }, info: { Title: `CV ${cv.nom || ''}`.trim(), Creator: '3abd' } });
-    const chunks = [];
-    doc.on('data', chunk => chunks.push(chunk)); doc.on('end', () => resolve(Buffer.concat(chunks))); doc.on('error', reject);
-    const green = '#1f5a52'; const grey = '#5d6f69'; const width = doc.page.width - 104;
-    const headWidth = photo ? width - 104 : width;
-    if (photo) doc.image(photo, 52 + width - 88, 46, { fit: [88, 88], align: 'center', valign: 'center' });
-    doc.font('Helvetica-Bold').fontSize(22).fillColor('#16302f').text(cv.nom || '', { width: headWidth });
-    doc.font('Helvetica').fontSize(12).fillColor(green).text(cv.titre || '', { width: headWidth });
-    const contact = [cv.contact?.email, cv.contact?.telephone, cv.contact?.ville].filter(Boolean).join('   ·   ');
-    if (contact) doc.moveDown(0.2).fontSize(9.5).fillColor(grey).text(contact, { width: headWidth });
-    if (photo) doc.y = Math.max(doc.y, 145);
-    if (cv.profil) doc.moveDown(0.7).font('Helvetica').fontSize(10).fillColor('#22302d').text(cv.profil, { width, lineGap: 1.5 });
-    const section = title => {
-      doc.moveDown(0.9).font('Helvetica-Bold').fontSize(10.5).fillColor(green).text(title.toUpperCase(), { width, characterSpacing: 1 });
-      const y = doc.y + 2; doc.moveTo(52, y).lineTo(52 + width, y).lineWidth(0.6).strokeColor('#cfdcd6').stroke(); doc.moveDown(0.45);
-    };
-    const entry = (head, sub, dates, bullets) => {
-      const y = doc.y;
-      doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#16302f').text(head, 52, y, { width: width - 120 });
-      if (dates) doc.font('Helvetica').fontSize(9.5).fillColor(grey).text(dates, 52 + width - 115, y, { width: 115, align: 'right' });
-      doc.x = 52;
-      if (sub) doc.font('Helvetica-Oblique').fontSize(9.5).fillColor(grey).text(sub, { width });
-      for (const bullet of bullets || []) doc.font('Helvetica').fontSize(9.8).fillColor('#22302d').text(`•  ${bullet}`, { width, indent: 6, lineGap: 1 });
-      doc.moveDown(0.45);
-    };
-    if (cv.experiences?.length) { section(L.exp); for (const e of cv.experiences) entry(e.poste, e.organisation, e.dates, e.puces); }
-    if (cv.formations?.length) { section(L.edu); for (const f of cv.formations) entry(f.intitule, f.etablissement, f.dates, f.details); }
-    if (cv.competences?.length) { section(L.skills); doc.font('Helvetica').fontSize(9.8).fillColor('#22302d').text(cv.competences.join('  ·  '), { width }); }
-    if (cv.langues?.length) { section(L.langs); doc.font('Helvetica').fontSize(9.8).fillColor('#22302d').text(cv.langues.join('  ·  '), { width }); }
-    doc.end();
-  });
-}
+export { renderCvPdf } from './cv-render.mjs';
