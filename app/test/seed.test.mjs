@@ -20,5 +20,14 @@ test('comptes de test : connexion par identifiant court, admin réinitialisable'
   assert.equal(admin.status, 200);
   assert.equal(admin.json.mfa, 'setup', 'la double authentification reste obligatoire');
   // L'inscription publique garde la règle des 15 caractères.
+  // Phase de test : double authentification désactivable.
+  app.child.kill();
+  app = await startApp(4398, { ADMIN_EMAIL: 'admin', ADMIN_BOOTSTRAP_PASSWORD: 'admin', WEAK_TEST_PASSWORDS: '1', ADMIN_MFA: 'off' });
+  const b = client(app.base);
+  const direct = await b.call('/api/admin/login', { email: 'admin', password: 'admin' });
+  assert.equal(direct.json.mfa, 'none');
+  const overview = await b.call('/api/admin/overview');
+  assert.equal(overview.status, 200);
+  assert.equal(overview.json.mfaRequired, false);
   assert.equal((await client(app.base).call('/api/auth/signup', { email: 'x@3abd.test', password: 'password', consent: true })).status, 400);
 });
