@@ -3,7 +3,7 @@
 // jamais de candidature à la place d'un étudiant.
 import QRCode from 'qrcode';
 import { send, readJson, clientIp, crossSite, maskEmail } from './http.mjs';
-import { hashPassword, verifyPassword, verifyAgainstDummy, normalizeEmail, createRateLimiter, newTotpSecret, verifyTotp, otpauthUri, createSealer } from './auth.mjs';
+import { hashPassword, verifyPassword, verifyAgainstDummy, normalizeEmail, normalizeLogin, createRateLimiter, newTotpSecret, verifyTotp, otpauthUri, createSealer } from './auth.mjs';
 
 const DAY = 86_400_000;
 const STUCK = new Set(['action', 'cv', 'review', 'uncertain', 'failed', 'interrupted', 'paused', 'control']);
@@ -17,10 +17,21 @@ export function createAdmin({ db, accounts, tenants, cells, mailer, env, welcome
   const totpLimit = createRateLimiter({ limit: 6, windowMs: 5 * 60_000 });
 
   async function bootstrap() {
-    const email = normalizeEmail(env.ADMIN_EMAIL);
+    const email = normalizeLogin(env.ADMIN_EMAIL, env.LOGIN_DOMAIN);
+    const weakAllowed = env.WEAK_TEST_PASSWORDS === '1';
     if (!email || !env.ADMIN_BOOTSTRAP_PASSWORD) { if (!(await db.countAdmins())) log('3abd admin : aucun compte admin (ADMIN_EMAIL et ADMIN_BOOTSTRAP_PASSWORD absents).'); return; }
-    if (String(env.ADMIN_BOOTSTRAP_PASSWORD).length < 15) throw new Error('ADMIN_BOOTSTRAP_PASSWORD doit faire au moins 15 caractères.');
-    if (await db.adminByEmail(email)) return;
+    if (String(env.ADMIN_BOOTSTRAP_PASSWORD).length < 15 && !weakAllowed) throw new Error('ADMIN_BOOTSTRAP_PASSWORD doit faire au moins 15 caractères (ou WEAK_TEST_PASSWORDS=1 pour un environnement de test).');
+    if (weakAllowed) log('3abd admin : ATTENTION, mots de passe de test faibles autorisés (WEAK_TEST_PASSWORDS=1). La double authentification reste obligatoire.');
+    const existing = await db.adminByEmail(email);
+    if (existing) {
+      // Remise à zéro demandée : le mot de passe reprend ADMIN_BOOTSTRAP_PASSWORD (la double authentification est conservée).
+      if (env.ADMIN_PASSWORD_RESET === '1' && !(await verifyPassword(existing.passwordHash, String(env.ADMIN_BOOTSTRAP_PASSWORD)))) {
+        await db.updateAdmin(existing.id, { passwordHash: await hashPassword(String(env.ADMIN_BOOTSTRAP_PASSWORD)) });
+        await db.audit({ adminId: existing.id, action: 'admin_password_reset', details: { by: 'bootstrap' } });
+        log('3abd admin : mot de passe admin remis à la valeur de démarrage.');
+      }
+      return;
+    }
     await db.createAdmin({ email, passwordHash: await hashPassword(String(env.ADMIN_BOOTSTRAP_PASSWORD)) });
     await db.audit({ action: 'admin_created', details: { by: 'bootstrap' } });
     log('3abd admin : compte admin créé au démarrage (double authentification à configurer à la première connexion).');
@@ -195,7 +206,7 @@ export function createAdmin({ db, accounts, tenants, cells, mailer, env, welcome
       const check = loginLimit.check(ip);
       if (!check.allowed) return send(response, 429, { error: 'Trop de tentatives. Réessaie plus tard.' });
       const body = await readJson(request, 3000);
-      const admin = await db.adminByEmail(normalizeEmail(body.email) || '');
+      const admin = await db.adminByEmail(normalizeLogin(body.email, env.LOGIN_DOMAIN) || '');
       const ok = admin ? await verifyPassword(admin.passwordHash, String(body.password || '')) : await verifyAgainstDummy(String(body.password || ''));
       if (!ok) { loginLimit.hit(ip); await db.audit({ action: 'admin_login_failed', details: { ip } }); return send(response, 401, { error: 'Identifiants incorrects.' }); }
       const session = await accounts.openSession('admin', admin.id, request);

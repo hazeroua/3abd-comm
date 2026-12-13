@@ -2,7 +2,7 @@
 // export et suppression. Les réponses restent neutres pour ne pas révéler quelles adresses ont un compte.
 import { send, readJson, clientIp, crossSite } from './http.mjs';
 import {
-  hashPassword, verifyPassword, verifyAgainstDummy, normalizeEmail, checkPassword, randomToken, tokenHash,
+  hashPassword, verifyPassword, verifyAgainstDummy, normalizeEmail, normalizeLogin, checkPassword, randomToken, tokenHash,
   createRateLimiter as makeLimiter, parseCookies, safeEqual,
 } from './auth.mjs';
 import { cleanProfile, profileComplete } from './tenants.mjs';
@@ -144,7 +144,7 @@ export function createAccounts({ db, mailer, tenants, cells = null, env, welcome
 
     if (path === '/api/auth/login' && method === 'POST') {
       const body = await readJson(request, 5000);
-      const email = normalizeEmail(body.email) || '';
+      const email = normalizeLogin(body.email, env.LOGIN_DOMAIN) || '';
       for (const [limiter, key] of [[limits.loginIp, ip], [limits.loginEmail, email]]) { const check = limiter.check(key); if (!check.allowed) return tooMany(response, check); }
       const user = email ? await db.userByEmail(email) : null;
       const ok = user && !user.deletedAt ? await verifyPassword(user.passwordHash, String(body.password || '')) : await verifyAgainstDummy(String(body.password || ''));

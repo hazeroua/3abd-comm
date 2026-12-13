@@ -20,6 +20,13 @@ export function normalizeEmail(raw) {
   return email;
 }
 
+// Connexion par identifiant court (« etudiant1 », « admin ») : il désigne l'adresse <identifiant>@<domaine>.
+export function normalizeLogin(raw, domain = '3abd.app') {
+  const value = String(raw || '').trim().toLowerCase();
+  if (/^[a-z0-9][a-z0-9._-]{1,39}$/.test(value)) return `${value}@${domain}`;
+  return normalizeEmail(value);
+}
+
 // Liste locale de mots de passe très courants (complétée par la vérification des fuites connues).
 const COMMON = new Set(['motdepasse123456', 'azertyuiopqsdfgh', 'password12345678', '123456789012345', 'qwertyuiopasdfgh', 'azertyazertyazerty', 'motdepassemotdepasse', 'iloveyouiloveyou', 'passwordpassword', 'soleil123456789', 'bonjour123456789', 'abcdefghijklmnop']);
 

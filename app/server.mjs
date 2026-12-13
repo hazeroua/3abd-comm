@@ -17,7 +17,7 @@ import { createTenants, tenantContext, currentTenant } from './lib/tenants.mjs';
 import { createAccounts } from './lib/accounts.mjs';
 import { createAdmin } from './lib/admin.mjs';
 import { send, readJson, security } from './lib/http.mjs';
-import { hashPassword, normalizeEmail, createSealer } from './lib/auth.mjs';
+import { hashPassword, normalizeEmail, normalizeLogin, createSealer } from './lib/auth.mjs';
 import { createRailway } from './lib/railway.mjs';
 import { createCells } from './lib/cells.mjs';
 
@@ -62,6 +62,7 @@ const accounts = createAccounts({ db, mailer, tenants, cells, env, welcomeCredit
 const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCredits, welcomeCap });
 await admin.bootstrap();
 await bootstrapDemo();
+await bootstrapSeedAccounts();
 cells.recover().catch(error => console.log(`3abd machines : reprise impossible — ${error.message}`));
 setInterval(() => db.purgeExpiredSessions().catch(() => {}), 3_600_000).unref();
 
@@ -83,6 +84,23 @@ async function bootstrapDemo() {
   const legacyWelcome = tenants.open(user.id).store.credit().entries.some(e => e.key === 'welcome:v1');
   if (legacyWelcome) { if (!user.welcomeGranted) await db.updateUser(user.id, { welcomeGranted: true }); }
   else await accounts.grantWelcome(user.id);
+}
+
+// Comptes de test créés au démarrage : SEED_ACCOUNTS="etudiant1:motdepasse,etudiant2:motdepasse".
+// Adresse confirmée et bonus de bienvenue ; agent fermé (l'admin l'ouvre). Rien n'est modifié s'ils existent déjà.
+async function bootstrapSeedAccounts() {
+  for (const pair of String(env.SEED_ACCOUNTS || '').split(',').map(x => x.trim()).filter(Boolean)) {
+    const index = pair.indexOf(':');
+    const email = normalizeLogin(pair.slice(0, index), env.LOGIN_DOMAIN);
+    const password = pair.slice(index + 1);
+    if (index < 1 || !email || !password) { console.log('3abd comptes : entrée SEED_ACCOUNTS ignorée (format identifiant:motdepasse).'); continue; }
+    if (await db.userByEmail(email)) continue;
+    const user = await db.createUser({ email, passwordHash: await hashPassword(password) });
+    await db.updateUser(user.id, { emailVerifiedAt: new Date().toISOString(), verifiedBy: 'bootstrap' });
+    await accounts.grantWelcome(user.id);
+    await db.audit({ action: 'seed_account_created', targetUserId: user.id, details: { by: 'bootstrap' } });
+    console.log(`3abd comptes : compte de test ${email} créé.`);
+  }
 }
 
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
