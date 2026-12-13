@@ -22,10 +22,22 @@ test('comptes de test : connexion par identifiant court, admin réinitialisable'
   // L'inscription publique garde la règle des 15 caractères.
   // Phase de test : double authentification désactivable.
   app.child.kill();
-  app = await startApp(4398, { ADMIN_EMAIL: 'admin', ADMIN_BOOTSTRAP_PASSWORD: 'admin', WEAK_TEST_PASSWORDS: '1', ADMIN_MFA: 'off' });
+  app = await startApp(4398, { SEED_ACCOUNTS: 'etudiant1:password', ADMIN_EMAIL: 'admin', ADMIN_BOOTSTRAP_PASSWORD: 'admin', WEAK_TEST_PASSWORDS: '1', ADMIN_MFA: 'off' });
   const b = client(app.base);
   const direct = await b.call('/api/admin/login', { email: 'admin', password: 'admin' });
   assert.equal(direct.json.mfa, 'none');
+  // Sans jeton Railway, ouvrir l'agent garde la demande visible au lieu de l'oublier.
+  const seeded = client(app.base);
+  const users = (await b.call('/api/admin/users')).json;
+  const target = users.find(u => !u.demo);
+  if (target) {
+    const opened = await b.call(`/api/admin/users/${target.id}/action`, { action: 'agent_on', reason: 'Essai sans jeton' });
+    assert.match(opened.json.warning, /RAILWAY_API_TOKEN/);
+    const after = (await b.call('/api/admin/users')).json.find(u => u.id === target.id);
+    assert.equal(after.machine.status, 'error');
+    assert.match(after.machine.error, /automatiquement/);
+  }
+  void seeded;
   const overview = await b.call('/api/admin/overview');
   assert.equal(overview.status, 200);
   assert.equal(overview.json.mfaRequired, false);

@@ -4,6 +4,7 @@
 // dashboard ne relie un étudiant qu'à sa propre machine. Les machines inutilisées sont arrêtées.
 import { randomBytes } from 'node:crypto';
 
+const NO_TOKEN = 'Création de machine en attente : ajoute la variable RAILWAY_API_TOKEN sur le service 3abd-dashboard. La machine sera créée automatiquement au redémarrage.';
 const RUNNING = new Set(['SUCCESS', 'SLEEPING']);
 const PENDING = new Set(['BUILDING', 'DEPLOYING', 'INITIALIZING', 'QUEUED', 'WAITING', 'NEEDS_APPROVAL']);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -101,8 +102,13 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
 
   // ——— Création ———
   async function provision(user) {
-    if (!railway.enabled) throw new Error('Création de machine impossible : ajoute la variable RAILWAY_API_TOKEN sur le service 3abd-dashboard.');
     const existing = await db.getCell(user.id);
+    if (!railway.enabled) {
+      // On garde la demande : la machine sera créée automatiquement au prochain démarrage avec le jeton.
+      const waiting = { ...(existing || {}), name: existing?.name || `cell-${user.id.slice(0, 8)}`, status: 'error', error: NO_TOKEN, createdAt: existing?.createdAt || new Date().toISOString() };
+      await save(user.id, waiting);
+      throw new Error(NO_TOKEN);
+    }
     if (existing && existing.status !== 'error') return existing;
     const count = (await db.listCells()).filter(c => c.status !== 'error').length;
     if (count >= settings.maxCells) throw new Error(`Limite de ${settings.maxCells} machines atteinte (CELL_MAX_TOTAL).`);
@@ -235,6 +241,15 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
     isAwake: userId => Boolean(runtimes.get(userId)?.awake),
     async list() { return db.listCells(); },
     // Au démarrage du dashboard : on retrouve l'état réel des machines.
+    // Comptes dont l'agent est ouvert mais sans machine (par exemple ouverts avant l'ajout du jeton) : on les crée.
+    async provisionPending(users) {
+      if (!railway.enabled) return;
+      for (const user of users) {
+        if (!user.agentEnabled || user.isDemo || user.deletedAt) continue;
+        const cell = await db.getCell(user.id);
+        if (!cell || (cell.status === 'error' && cell.error === NO_TOKEN)) await provision(user).catch(error => log(`3abd machines : création impossible — ${error.message}`));
+      }
+    },
     async recover() {
       for (const cell of await db.listCells()) {
         if (['creating', 'starting'].includes(cell.status)) { exclusive(cell.userId, () => build(cell.userId, cell)).catch(() => {}); continue; }
