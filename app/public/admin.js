@@ -51,6 +51,7 @@ async function render() {
     if (tab === 'overview') {
       const [o, h] = await Promise.all([api('/api/admin/overview'), api('/api/admin/health')]);
       root.innerHTML = `<div class="page-heading"><p class="eyebrow">VUE D’ENSEMBLE</p><h1 class="page-title">À traiter aujourd’hui</h1></div>
+      ${o.mfaRequired ? '' : '<div class="alert alert-error"><strong>Double authentification désactivée</strong>Le cockpit n’est protégé que par le mot de passe (ADMIN_MFA=off). À réactiver avant d’accueillir de vrais étudiants.</div>'}
       ${o.emailService ? '' : '<div class="alert"><strong>E-mails non configurés</strong>Ajoute RESEND_API_KEY et EMAIL_FROM sur Railway. En attendant, valide les adresses depuis « Étudiants » avec un motif.</div>'}
       <section class="card card-pad">${o.todo.length ? o.todo.map(t => `<div class="todo"><span class="tag">${safe(t.kind)}</span><span>${safe(t.label)}${t.user ? ` · <span class="muted">${safe(t.user)}</span>` : ''}</span></div>`).join('') : '<p class="muted">Rien d’urgent. 🎉</p>'}</section>
       <h2 class="section-title" style="margin-top:28px">Indicateurs</h2>${kpiCards(o.kpis)}
@@ -130,7 +131,7 @@ document.addEventListener('submit', async event => {
   try {
     if (form.id === 'login') {
       const r = await api('/api/admin/login', { method: 'POST', body: data });
-      csrf = r.csrf; return showMfa(r.mfa);
+      csrf = r.csrf; return r.mfa === 'none' ? render() : showMfa(r.mfa);
     }
     if (form.id === 'totp') {
       const r = await api('/api/admin/totp', { method: 'POST', body: { code: data.code } });

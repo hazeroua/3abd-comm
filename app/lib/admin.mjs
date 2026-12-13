@@ -13,6 +13,9 @@ export function createAdmin({ db, accounts, tenants, cells, mailer, env, welcome
   const keyMaterial = env.SECRETS_KEY || env.SESSION_SECRET;
   if (!keyMaterial && env.NODE_ENV === 'production') throw new Error('SESSION_SECRET (ou SECRETS_KEY) est requis pour chiffrer la double authentification.');
   const sealer = createSealer(keyMaterial || 'dev-local-uniquement');
+  // ADMIN_MFA=off : double authentification désactivée (phase de test uniquement, signalé dans le cockpit).
+  const mfaRequired = env.ADMIN_MFA !== 'off';
+  if (!mfaRequired) log('3abd admin : ATTENTION, double authentification admin désactivée (ADMIN_MFA=off).');
   const loginLimit = createRateLimiter({ limit: 10, windowMs: 15 * 60_000 });
   const totpLimit = createRateLimiter({ limit: 6, windowMs: 5 * 60_000 });
 
@@ -84,6 +87,7 @@ export function createAdmin({ db, accounts, tenants, cells, mailer, env, welcome
       ],
       money: { creditsConsumed: consumed, modelCostUsd: Math.round(costMicro / 10_000) / 100, unmeasured: usage.filter(u => !u.measured).length },
       emailService: mailer.configured,
+      mfaRequired,
     };
   }
 
@@ -209,6 +213,12 @@ export function createAdmin({ db, accounts, tenants, cells, mailer, env, welcome
       const admin = await db.adminByEmail(normalizeLogin(body.email, env.LOGIN_DOMAIN) || '');
       const ok = admin ? await verifyPassword(admin.passwordHash, String(body.password || '')) : await verifyAgainstDummy(String(body.password || ''));
       if (!ok) { loginLimit.hit(ip); await db.audit({ action: 'admin_login_failed', details: { ip } }); return send(response, 401, { error: 'Identifiants incorrects.' }); }
+      if (!mfaRequired) {
+        const session = await accounts.openSession('admin', admin.id, request, { mfaOk: true });
+        await db.updateAdmin(admin.id, { lastLoginAt: new Date().toISOString() });
+        await audit(admin, 'admin_login', { details: { doubleAuthentification: false } });
+        return send(response, 200, { ok: true, csrf: session.csrf, mfa: 'none' }, { 'set-cookie': session.setCookie });
+      }
       const session = await accounts.openSession('admin', admin.id, request);
       await audit(admin, 'admin_login_password');
       return send(response, 200, { ok: true, csrf: session.csrf, mfa: admin.totpEnabled ? 'code' : 'setup' }, { 'set-cookie': session.setCookie });
