@@ -3,7 +3,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
-const modelPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'models', 'u2netp.onnx');
+const modelPath = process.env.PHOTO_MODEL_PATH || join(dirname(fileURLToPath(import.meta.url)), '..', 'models', 'u2netp.onnx');
 
 export function createPhotoService(dataDir) {
   const dir = join(dataDir, 'photo');
@@ -42,8 +42,15 @@ export function createPhotoService(dataDir) {
     let min = Infinity, max = -Infinity;
     for (let i = 0; i < pixels; i++) { min = Math.min(min, raw[i]); max = Math.max(max, raw[i]); }
     for (let i = 0; i < pixels; i++) mask[i] = Math.round(255 * (raw[i] - min) / (max - min || 1));
-    const alpha = await sharp(mask, { raw: { width: 320, height: 320, channels: 1 } }).resize(width, height).raw().toBuffer();
-    const png = await sharp(source).removeAlpha().joinChannel(alpha, { raw: { width, height, channels: 1 } }).png().toBuffer();
+    // Masque net : le fond devient vraiment transparent, le contour reste doux.
+    for (let i = 0; i < pixels; i++) { const v = mask[i] / 255; mask[i] = Math.round(255 / (1 + Math.exp(-18 * (v - 0.62)))); }
+    // Le contour du masque déborde un peu sur le décor : on le resserre (flou puis seuil décalé).
+    const sigma = Math.max(1, Math.round(Math.min(width, height) / 120));
+    const alpha = await sharp(mask, { raw: { width: 320, height: 320, channels: 1 } }).resize(width, height).extractChannel(0)
+      .blur(sigma).linear(4, -255 * 2.6).raw().toBuffer();
+    // Couleurs d'abord en brut : avec sharp, removeAlpha() s'applique en fin de chaîne et effacerait le masque ajouté.
+    const rgb3 = await sharp(source).removeAlpha().raw().toBuffer();
+    const png = await sharp(rgb3, { raw: { width, height, channels: 3 } }).joinChannel(alpha, { raw: { width, height, channels: 1 } }).png().toBuffer();
     writeFileSync(processed, png);
     return state();
   }
