@@ -251,6 +251,13 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
         if (next === null) return; // arrêt sur l'étape « CV à revoir »
         input = fco(call.callId, next); continueResponse = true; continue;
       }
+      const claim = String(call?.args?.message || call?.args?.raison || '') + ' ' + String(call?.args?.question || '');
+      if (['action_requise', 'echec'].includes(call?.name) && item.cv?.depose && !item.cvUploadChallengeSent && /\bcv\b|curriculum|r[eé]sum[eé]/i.test(claim)) {
+        item.cvUploadChallengeSent = true; store.save();
+        event(item, 'info', 'Vérification demandée à l’agent avant de conclure que le CV manque.');
+        input = fco(call.callId, `3abd a tenté de sélectionner le CV ${item.cv.depose.fichier} dans le formulaire (${item.cv.depose.verification === 'champ' ? 'nom confirmé dans le champ' : 'affichage du portail à confirmer'}). Observe à nouveau la page. Si elle montre un rejet, donne son message exact ; si le fichier apparaît, continue. Ne conclus pas à un échec sur la seule absence de confirmation de l'outil.`);
+        continueResponse = true; continue;
+      }
       return handleCalls(item, result);
     }
     throw new Error("trop d'allers-retours avec l'agent");
@@ -309,10 +316,20 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
     if (!browserFiles?.enabled || !item.cv.cheminNavigateur) return "Le dépôt automatique n'est pas disponible. Appelle action_requise de type prise_de_main pour que l'étudiant dépose son CV.";
     try {
       const done = await browserFiles.attach({ path: item.cv.cheminNavigateur, pageUrl: live.get(item.id)?.capture?.url, hint: args?.libelle_champ });
-      item.cv.depose = { fichier: done.name, le: now(), page: done.pageUrl };
-      event(item, 'info', `CV joint au formulaire : ${done.name}.`); store.save();
-      return `CV déposé dans le champ (${done.name}). Vérifie sur la page qu'il apparaît, puis continue.`;
+      item.cv.depose = { fichier: done.name, le: now(), page: done.pageUrl, verification: done.verified ? 'champ' : 'page' };
+      item.cvUploadChallengeSent = false;
+      event(item, 'info', done.verified ? `CV sélectionné dans le champ : ${done.name}.` : `Sélection du CV effectuée : ${done.name}. Le portail a changé de champ ; son affichage reste à vérifier.`);
+      store.save();
+      return done.verified
+        ? `Le fichier ${done.name} est sélectionné dans le champ CV. Observe la page pour vérifier que le portail le traite ou l'affiche, puis continue. Ne dis pas que le dépôt est impossible sans rejet visible.`
+        : `Chrome a accepté la sélection du fichier ${done.name}, puis le portail a changé le champ avant la vérification. Observe la page : le dépôt peut déjà être en cours ou terminé. Ne conclus ni au succès final ni à l'échec sans indice visible.`;
     } catch (error) {
+      if (error.code === 'FILE_SELECTION_UNCERTAIN') {
+        item.cv.depose = { fichier: error.fileName, le: now(), page: error.pageUrl, verification: 'incertaine' };
+        item.cvUploadChallengeSent = false;
+        event(item, 'info', `Sélection du CV non confirmée par le navigateur : ${error.fileName}. Vérification du portail nécessaire.`);
+        return `3abd a tenté de sélectionner ${error.fileName}, mais la réponse du navigateur ne permet pas de confirmer le résultat. Observe la page : si le fichier apparaît, continue ; si un rejet explicite apparaît, rapporte-le ; si aucun fichier n'apparaît, appelle action_requise pour que l'étudiant le joigne. Ne déclare pas un échec certain avant cette observation.`;
+      }
       event(item, 'error', `Dépôt automatique du CV impossible : ${error.message}`);
       return `Le dépôt automatique a échoué (${error.message}). Appelle action_requise de type prise_de_main : l'étudiant déposera le fichier lui-même (il est dans le dossier /data/files du navigateur).`;
     }
