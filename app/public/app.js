@@ -23,6 +23,7 @@ let editingCv = null;
 let photo = { presente: false, fondRetire: false };
 let photoVersion = Date.now();
 let credits = null;
+let modelsData = null;
 let lettersData = { examples: [], letters: [], prompt: null, promptVersions: [], modelAvailable: false };
 let selectedLetterId = null;
 let historicalPrompt = null;
@@ -130,6 +131,7 @@ function render() {
   else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action', 'cv'].includes(i.status)));
   else if (view === 'cvs') appRoot.innerHTML = renderCvs();
   else if (view === 'credits') appRoot.innerHTML = renderCredits();
+  else if (view === 'models') appRoot.innerHTML = renderModels();
   else if (view === 'letters') appRoot.innerHTML = renderLetters();
   else if (view === 'application' && current) { appRoot.innerHTML = renderApplication(current); loadLiveShot(); }
   document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === view));
@@ -202,11 +204,32 @@ function renderCredits() {
     ['Analyse globale supplémentaire d’un retour', creditLabel(c.prices.retourGlobalExtra)],
     ['Navigation OpenClaw d’une offre', creditLabel(c.prices.navigation)],
   ];
+  const maxModelSpend = Math.max(1, ...(c.spendingByModel || []).map(row => row.units));
+  const modelSpend = (c.spendingByModel || []).map(row => `<div class="model-spend-row"><span>${safe(row.label)}</span><div class="model-spend-track"><span style="width:${Math.max(3, Math.round(100 * row.units / maxModelSpend))}%"></span></div><strong>${row.units}</strong></div>`).join('');
   return `${heading('MES CRÉDITS', 'Un prix clair avant chaque action.', 'Les crédits couvrent le travail des modèles et du navigateur. Les corrections manuelles et les vérifications faites par toi restent gratuites.')}
   <div class="credit-summary"><div class="card card-pad"><span class="eyebrow">UTILISABLES</span><strong>${c.available}</strong><p>crédits disponibles pour démarrer un travail</p></div><div class="card card-pad"><span class="eyebrow">EN COURS</span><strong>${c.reserved}</strong><p>crédits réservés, pas encore débités</p></div><div class="card card-pad"><span class="eyebrow">TOTAL</span><strong>${c.balance}</strong><p>solde avant les réservations en cours</p></div></div>
-  <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Combien coûte chaque action ?</h2><table class="fields-table credit-table"><tbody>${rows.map(([label, price]) => `<tr><td>${safe(label)}</td><td><strong>${safe(price)}</strong></td></tr>`).join('')}</tbody></table><p class="footnote">Un premier dossier avec fiche de CV, CV adapté, lettre et navigation coûte 250 crédits au tarif prévu. Une navigation exceptionnellement longue demande ton accord avant tout supplément. L’envoi après validation n’ajoute rien. Le même lien rouvre son dossier sans nouveau débit.</p></section>
+  <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Combien coûte chaque action ?</h2><table class="fields-table credit-table"><tbody>${rows.map(([label, price]) => `<tr><td>${safe(label)}</td><td><strong>${safe(price)}</strong></td></tr>`).join('')}</tbody></table><p class="footnote">Avec tes choix actuels, un premier dossier avec fiche de CV, CV adapté, lettre et navigation coûte ${c.prices.cvFiche + c.prices.cvAdapte + c.prices.lettre + c.prices.navigation} crédits. Une navigation exceptionnellement longue demande ton accord avant tout supplément. L’envoi après validation n’ajoute rien. Le même lien rouvre son dossier sans nouveau débit.</p><button class="btn btn-outline" type="button" data-nav="models">Comparer et choisir les modèles →</button></section>
   <section class="card card-pad"><h2 class="section-title">Packs prévus</h2>${c.paymentsAvailable ? '' : '<div class="alert alert-info"><strong>Crédits de découverte</strong>Les achats ne sont pas encore ouverts. Les crédits de bienvenue te permettent de tester le parcours pendant le pilote.</div>'}<div class="credit-packs">${c.packs.map(p => `<div class="credit-pack"><strong>${safe(p.label)} · ${p.credits} crédits</strong><span>${(p.cents / 100).toFixed(2).replace('.', ',')} €</span></div>`).join('')}</div><p class="footnote">Tarifs indicatifs TTC. Aucun paiement ne peut être fait depuis cette version du dashboard.</p></section></div>
+  ${modelSpend ? `<section class="card card-pad letters-section"><h2 class="section-title">Crédits utilisés par modèle principal</h2>${modelSpend}<p class="footnote">Les anciens travaux sans modèle enregistré restent dans l’historique ci-dessous.</p></section>` : ''}
   <section class="card card-pad letters-section"><h2 class="section-title">Historique des crédits</h2>${c.reservations.length ? `<div class="alert alert-info"><strong>Travaux en cours</strong>${c.reservations.map(r => `${safe(r.label)} · ${creditLabel(r.units)} réservés`).join('<br>')}</div>` : ''}${c.entries.length ? `<div class="credit-history">${c.entries.map(e => `<div><span>${safe(e.label)}<small>${new Date(e.at).toLocaleString('fr-FR')}</small></span><strong class="${e.units < 0 ? 'credit-spent' : 'credit-added'}">${e.units > 0 ? '+' : ''}${e.units}</strong></div>`).join('')}</div>` : '<p class="muted tiny">Aucun mouvement pour le moment.</p>'}<p class="footnote">Une génération qui échoue avant de produire un résultat ne débite pas de crédits. Une réservation n’est pas un paiement.</p></section>`;
+}
+
+function renderModels() {
+  if (!modelsData || !credits) return skeleton();
+  const m = modelsData;
+  const cards = m.stages.map(stage => {
+    const choice = m.choices[stage.id];
+    const price = m.prices[stage.id][choice.model][choice.effort];
+    const options = m.models.filter(model => stage.id !== 'cv_read' || model.pdf).map(model => {
+      const available = m.available[stage.id][model.id];
+      const estimate = m.prices[stage.id][model.id][choice.effort];
+      return `<option value="${safe(model.id)}" ${choice.model === model.id ? 'selected' : ''} ${available ? '' : 'disabled'}>${safe(model.provider)} · ${safe(model.label)}${model.recommended.includes(stage.id) ? ' ★ conseillé' : ''} · ${estimate} crédits${available ? '' : ' · à configurer'}</option>`;
+    }).join('');
+    return `<section class="card card-pad model-stage"><div class="model-stage-head"><div><span class="eyebrow">${safe(stage.id.replace('_', ' · '))}</span><h2 class="section-title">${safe(stage.label)}</h2></div><strong class="model-price" data-price-for="${stage.id}">${creditLabel(price)}</strong></div>
+      <form class="model-form" data-stage="${stage.id}"><div class="field-row"><div class="field"><label for="model-${stage.id}">Modèle</label><select id="model-${stage.id}" name="model">${options}</select></div><div class="field"><label for="effort-${stage.id}">Réflexion</label><select id="effort-${stage.id}" name="effort">${m.efforts.map(e => `<option value="${e}" ${choice.effort === e ? 'selected' : ''}>${{auto:'Automatique',low:'Rapide',medium:'Équilibrée',high:'Approfondie'}[e]}${stage.recommendedEffort === e ? ' ★ conseillé' : ''}</option>`).join('')}</select></div></div><div class="model-stage-bottom"><p class="footnote">${stage.id === 'browser' ? 'Le choix sera appliqué au prochain dossier lancé ou relancé. Un dossier déjà en cours garde le modèle et le tarif réservés au départ.' : stage.id === 'cv_read' ? 'Lecture de PDF : modèles Claude uniquement pour conserver la mise en page et la photo.' : 'Le modèle choisi sera utilisé pour les prochains contenus de cette étape.'}</p><button class="btn btn-secondary" type="submit">Enregistrer</button></div></form></section>`;
+  }).join('');
+  return `${heading('MODÈLES IA', 'Choisis où investir tes crédits.', 'Chaque étape a son propre modèle et son niveau de réflexion. Les montants affichés sont les tarifs 3abd réservés avant le travail, pas une facture de tokens.')}
+    <div class="credit-summary"><div class="card card-pad"><span class="eyebrow">SOLDE DISPONIBLE</span><strong>${credits.available}</strong><p>crédits</p></div><div class="card card-pad"><span class="eyebrow">PARCOURS COMPLET</span><strong>${m.stages.reduce((sum, stage) => sum + m.prices[stage.id][m.choices[stage.id].model][m.choices[stage.id].effort], 0)}</strong><p>fiche, CV, lettre et navigation</p></div><div class="card card-pad"><span class="eyebrow">CHOIX INDÉPENDANTS</span><strong>4</strong><p>étapes à personnaliser</p></div></div><div class="model-grid">${cards}</div><p class="footnote">Les modèles grisés attendent leur clé API côté 3abd et, pour la navigation, leur configuration sur la machine OpenClaw. Un changement n’altère pas les documents déjà créés ni les crédits déjà réservés.</p>`;
 }
 
 function letterFamily(letter) {
@@ -361,7 +384,7 @@ function renderApplication(item) {
     return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><h2 class="section-title"><span class="spinner"></span> ${item.status === 'sending' ? 'Envoi en cours' : item.status === 'queued' ? 'En attente de l’agent' : 'L’agent travaille'}</h2>${stopButton}${timeline(item)}</section></div>`;
   }
   if (item.status === 'paused') {
-    return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>${item.creditBudgetReached ? "Budget de navigation atteint" : "Agent arrêté"}</strong>${item.creditBudgetReached ? "L’agent est en pause. Tu peux autoriser une suite à 100 crédits, ou arrêter et libérer la réservation. Rien n’a été envoyé." : "Rien n’a été envoyé. Il est resté sur la page affichée."}</div><div class="button-row"><button class="btn btn-primary" data-action="resume">${item.creditBudgetReached ? "Poursuivre · 100 crédits" : "▶ Reprendre sans nouveau débit"}</button><button class="btn btn-outline" data-action="take">🖐 Prendre la main</button><button class="btn btn-outline" data-action="relaunch">Recommencer depuis le début · 190 crédits</button>${item.creditReserved ? '<button class="btn btn-text" data-action="cancel">Arrêter et libérer les crédits réservés</button>' : ''}</div><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
+    return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>${item.creditBudgetReached ? "Budget de navigation atteint" : "Agent arrêté"}</strong>${item.creditBudgetReached ? `L’agent est en pause. Tu peux autoriser une suite à ${item.navigationExtraPrice || 100} crédits, ou arrêter et libérer la réservation. Rien n’a été envoyé.` : "Rien n’a été envoyé. Il est resté sur la page affichée."}</div><div class="button-row"><button class="btn btn-primary" data-action="resume">${item.creditBudgetReached ? `Poursuivre · ${item.navigationExtraPrice || 100} crédits` : "▶ Reprendre sans nouveau débit"}</button><button class="btn btn-outline" data-action="take">🖐 Prendre la main</button><button class="btn btn-outline" data-action="relaunch">Recommencer depuis le début · ${credits?.prices.navigation || 190} crédits</button>${item.creditReserved ? '<button class="btn btn-text" data-action="cancel">Arrêter et libérer les crédits réservés</button>' : ''}</div><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
   }
   if (item.status === 'action') {
     const a = item.action || {};
@@ -388,7 +411,7 @@ function renderApplication(item) {
   ${item.status === 'confirmed' ? `<p class="lead">${safe(res.confirmation)}</p>${res.reference ? `<div class="metric-row"><div class="metric"><strong>${safe(res.reference)}</strong><span>Référence</span></div></div>` : ''}` : ''}
   ${item.status === 'uncertain' ? `<div class="alert"><strong>Que faire ?</strong>Vérifie ta boîte mail et ton compte sur le portail avant toute nouvelle action. 3abd ne renverra jamais automatiquement.${res.note ? '<br>' + safe(res.note) : ''}</div>` : ''}
   ${item.status === 'failed' ? `<p class="lead">${safe(res.raison)}</p>` : ''}
-  <div class="button-row">${['interrupted', 'failed'].includes(item.status) && !item.submitAttempted ? '<button class="btn btn-primary" data-action="relaunch">Relancer l’agent · 190 crédits</button>' : ''}<button class="btn btn-outline" data-nav="new">Nouvelle candidature</button></div>${proofs(item)}</section>
+  <div class="button-row">${['interrupted', 'failed'].includes(item.status) && !item.submitAttempted ? `<button class="btn btn-primary" data-action="relaunch">Relancer l’agent · ${credits?.prices.navigation || 190} crédits</button>` : ''}<button class="btn btn-outline" data-nav="new">Nouvelle candidature</button></div>${proofs(item)}</section>
   <section class="card card-pad"><h2 class="section-title">Journal</h2>${timeline(item)}</section></div>`;
 }
 
@@ -404,17 +427,19 @@ async function go(next, id) {
       const [nextMe, nextProfile] = await Promise.all([api('/api/auth/me', { silent: true }), api('/api/account/profile')]);
       me = nextMe; csrf = me.csrf; profileData = nextProfile.profile;
     }
-    const [nextList, nextCurrent, nextCvs, nextPhoto, nextLetters, nextCredits] = await Promise.all([
+    const [nextList, nextCurrent, nextCvs, nextPhoto, nextLetters, nextCredits, nextModels] = await Promise.all([
       api('/api/applications'),
       view === 'application' && currentId ? api(`/api/applications/${currentId}`) : null,
       view === 'cvs' || view === 'application' ? api('/api/cvs') : null,
       view === 'cvs' || view === 'application' ? api('/api/photo') : null,
       view === 'letters' ? api('/api/letters') : null,
       api('/api/credits'),
+      view === 'models' ? api('/api/models') : null,
     ]);
     list = nextList; if (nextCurrent) current = nextCurrent; if (nextCvs) cvs = nextCvs; if (nextPhoto) photo = nextPhoto;
     if (nextLetters) lettersData = nextLetters;
     if (nextCredits) credits = nextCredits;
+    if (nextModels) modelsData = nextModels;
     for (const item of list) if (!lastStatus.has(item.id)) lastStatus.set(item.id, item.status);
   } catch (error) { fail(error); }
   const typing = document.activeElement && ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName) && appRoot.contains(document.activeElement);
@@ -541,6 +566,17 @@ document.addEventListener('click', async event => {
 });
 
 document.addEventListener('change', event => {
+  const modelForm = event.target.closest('.model-form');
+  if (modelForm && modelsData) {
+    const stage = modelForm.dataset.stage, model = modelForm.elements.model.value, effort = modelForm.elements.effort.value;
+    const price = modelsData.prices[stage]?.[model]?.[effort];
+    const label = modelForm.closest('.model-stage')?.querySelector('[data-price-for]');
+    if (label && price) label.textContent = creditLabel(price);
+    for (const option of modelForm.elements.model.options) {
+      const info = modelsData.models.find(item => item.id === option.value);
+      if (info) option.textContent = `${info.provider} · ${info.label}${info.recommended.includes(stage) ? ' ★ conseillé' : ''} · ${modelsData.prices[stage][info.id][effort]} crédits${modelsData.available[stage][info.id] ? '' : ' · à configurer'}`;
+    }
+  }
   if (event.target.id === 'show-text') { const input = document.getElementById('type-text'); if (input) input.type = event.target.checked ? 'text' : 'password'; }
   if (event.target.id === 'letter-offer') {
     letterOfferId = event.target.value;
@@ -571,6 +607,10 @@ document.addEventListener('submit', async event => {
   const label = SUBMIT_LABELS[form.id] || (form.classList.contains('cv-edit-form') ? 'Enregistrement…' : form.classList.contains('cv-generate-form') ? 'Lancement de la génération…' : null);
   const restore = busy(button, label);
   try {
+    if (form.classList.contains('model-form')) {
+      await api('/api/models', { method: 'POST', body: { stage: form.dataset.stage, model: data.model, effort: data.effort } });
+      toast('Choix enregistré pour les prochaines actions.'); return go('models');
+    }
     if (form.id === 'letter-example-form') {
       await api('/api/letter-examples', { method: 'POST', body: { title: data.title, context: data.context, text: data.text } });
       toast('Exemple ajouté à ta bibliothèque.'); return go('letters');

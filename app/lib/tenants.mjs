@@ -8,6 +8,7 @@ import { createCredits } from './credits.mjs';
 import { createOrchestrator, createLane } from './orchestrator.mjs';
 import { createPhotoService } from './photo.mjs';
 import { createLetterService } from './letters.mjs';
+import { defaultSettings, MODELS, quote } from './models.mjs';
 
 export const PROFILE_FIELDS = ['prenom', 'nom', 'email', 'telephone', 'ville', 'formation', 'recherche', 'disponibilite', 'mobilite', 'langues', 'competences', 'experiences', 'motivation_courte'];
 const LIST_FIELDS = new Set(['langues', 'competences', 'experiences']);
@@ -28,7 +29,7 @@ export function cleanProfile(input = {}) {
 }
 export const profileComplete = profile => REQUIRED.every(field => String(profile?.[field] || '').trim());
 
-export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = null, llm, cvService, captureEveryMs, resizeOnControl, log = console.log }) {
+export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = null, llm, cvService, modelAvailable = () => true, captureEveryMs, resizeOnControl, log = console.log }) {
   const root = join(dataDir, 'users');
   mkdirSync(root, { recursive: true });
   const cache = new Map();
@@ -50,6 +51,20 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
     const profileFile = join(dir, 'profile.json');
     const readProfile = () => { try { return JSON.parse(readFileSync(profileFile, 'utf8')); } catch { return cleanProfile({}); } };
     const tenant = { userId, dir, store, credits, rt: null, lane: createLane() };
+    const modelsFile = join(dir, 'models.json');
+    let choices = defaultSettings();
+    try { choices = { ...choices, ...JSON.parse(readFileSync(modelsFile, 'utf8')) }; } catch { /* nouveaux comptes */ }
+    tenant.modelSettings = {
+      forStage: stage => choices[stage],
+      snapshot: () => ({ choices, available: Object.fromEntries(['cv_read', 'cv_write', 'letter', 'browser'].map(stage => [stage, Object.fromEntries(MODELS.map(model => [model.id, modelAvailable(stage, model.id)]))])) }),
+      save: (stage, choice) => {
+        quote(stage, choice);
+        if (!modelAvailable(stage, choice.model)) throw new Error('Ce modèle n’est pas encore configuré pour cette étape.');
+        choices = { ...choices, [stage]: { model: choice.model, effort: choice.effort } };
+        writeFileSync(`${modelsFile}.tmp`, JSON.stringify(choices, null, 2)); renameSync(`${modelsFile}.tmp`, modelsFile);
+        return choices;
+      },
+    };
     // L'agent et le navigateur sont ceux de la machine de cet étudiant (tenant.rt), jamais ceux d'un autre.
     const viaCell = (pick, fallback) => new Proxy({}, { get(_, key) {
       const target = (tenant.rt && pick(tenant.rt)) || fallback;
@@ -68,7 +83,7 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
     tenant.photoService = createPhotoService(dir);
     tenant.letterService = createLetterService({ store, llm });
     tenant.orchestrator = createOrchestrator({
-      store, gateway, profile: readProfile, cvService, browserFiles, photoService: tenant.photoService, credits,
+      store, gateway, profile: readProfile, cvService, browserFiles, photoService: tenant.photoService, credits, modelSettings: tenant.modelSettings,
       captureEveryMs, resizeOnControl, lane: tenant.lane, log,
       // Avant chaque travail de l'agent : on réveille la machine de l'étudiant si elle dort.
       runInContext: work => tenantContext.run(tenant, async () => {

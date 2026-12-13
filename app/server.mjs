@@ -11,6 +11,7 @@ import { createLlm } from './lib/llm.mjs';
 import { createCvService } from './lib/cv.mjs';
 import { createBrowserFiles } from './lib/browser-files.mjs';
 import { CREDIT_PRICE } from './lib/credits.mjs';
+import { MODELS, STAGES, EFFORTS, quote, modelById } from './lib/models.mjs';
 import { createDb } from './lib/db.mjs';
 import { createMailer } from './lib/mailer.mjs';
 import { createTenants, tenantContext, currentTenant } from './lib/tenants.mjs';
@@ -45,8 +46,8 @@ const record = info => currentTenant()?.credits.record(info);
 // Chaque étudiant a sa machine (agent + navigateur) : ces fabriques créent les clients vers une machine.
 const makeGateway = options => createGateway({ ...options, modelForPricing: env.OPENCLAW_BILLING_MODEL || 'claude-sonnet-5-5', onUsage: record });
 const makeBrowserFiles = options => createBrowserFiles(options);
-const llm = createLlm({ apiKey: env.ANTHROPIC_API_KEY, model: env.CV_MODEL || 'claude-sonnet-5-5', baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com', onUsage: record });
-const cvService = llm.enabled ? createCvService({ llm }) : null;
+const llm = createLlm({ apiKey: env.ANTHROPIC_API_KEY, providerKeys: { openai: env.OPENAI_API_KEY, deepseek: env.DEEPSEEK_API_KEY, qwen: env.QWEN_API_KEY }, select: stage => currentTenant()?.modelSettings.forStage(stage), model: env.CV_MODEL || 'claude-sonnet-5-5', baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com', onUsage: record });
+const cvService = env.ANTHROPIC_API_KEY ? createCvService({ llm }) : null;
 const railway = createRailway({ token: env.RAILWAY_API_TOKEN, projectToken: env.RAILWAY_PROJECT_TOKEN, projectId: env.RAILWAY_PROJECT_ID, environmentId: env.RAILWAY_ENVIRONMENT_ID, endpoint: env.RAILWAY_API_URL });
 const vncSockets = new Set();
 // Une machine est « au repos » si son agent ne travaille pas, que personne n'a la main et que son bureau est fermé.
@@ -57,7 +58,15 @@ function machineIdle(userId) {
   return !tenant.lane.busy && !tenant.lane.queue.length && !tenant.store.all().some(item => ['running', 'sending', 'control'].includes(item.status));
 }
 const cells = createCells({ db, railway, sealer: createSealer(env.SECRETS_KEY || env.SESSION_SECRET || 'dev-local-uniquement'), env, makeGateway, makeBrowserFiles, isIdle: machineIdle });
-const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
+const providerKeys = { anthropic: env.ANTHROPIC_API_KEY, openai: env.OPENAI_API_KEY, deepseek: env.DEEPSEEK_API_KEY, qwen: env.QWEN_API_KEY };
+const browserRefs = { anthropic: env.CELL_ANTHROPIC_KEY_REF || env.ANTHROPIC_API_KEY, openai: env.CELL_OPENAI_KEY_REF, deepseek: env.CELL_DEEPSEEK_KEY_REF, qwen: env.CELL_QWEN_KEY_REF };
+const modelAvailable = (stage, id) => {
+  const model = modelById(id);
+  if (!model || (stage === 'cv_read' && !model.pdf)) return false;
+  const provider = id.split('/')[0];
+  return stage === 'browser' ? Boolean(browserRefs[provider]) : Boolean(providerKeys[provider]);
+};
+const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
 const accounts = createAccounts({ db, mailer, tenants, cells, env, welcomeCredits, welcomeCap });
 const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCredits, welcomeCap });
 await admin.bootstrap();
@@ -113,6 +122,7 @@ function publicView(item, full = false) {
     cv: item.cv ? { cvId: item.cv.cvId, nom: item.cv.nom, verdict: item.cv.verdict, fige: item.cv.fige, choix: item.cv.choix, depose: item.cv.depose, generation: item.cv.generation, erreurGeneration: item.cv.erreurGeneration, proposition: item.cv.proposition } : null,
     creditBudgetReached: Boolean(item.creditBudgetReached),
     creditReserved: Boolean(item.creditNavigationKey),
+    navigationExtraPrice: item.modelChoiceBrowser ? Math.ceil(100 * quote('browser', item.modelChoiceBrowser) / 190) : 100,
   };
   if (full) Object.assign(view, { events: item.events, report: item.report, reportHash: item.reportHash, captures: item.captures, approval: item.approval });
   return view;
@@ -142,6 +152,17 @@ async function proxyVnc(request, response, upstreamPath, vncUrl) {
 // ——— API de l'espace étudiant : chaque variable ci-dessous appartient au compte connecté ———
 async function handleTenantApi(request, response, url, path, { user, tenant }) {
   const { store, credits, orchestrator, letterService, photoService, pendingCharges } = tenant;
+  const creditView = () => {
+    const choice = stage => tenant.modelSettings.forStage(stage);
+    const letter = quote('letter', choice('letter'));
+    const snapshot = credits.snapshot();
+    const spendingByModel = MODELS.map(model => ({ id: model.id, label: model.label, units: store.credit().entries.filter(entry => entry.units < 0 && entry.label.includes(model.id)).reduce((sum, entry) => sum - entry.units, 0) })).filter(row => row.units > 0);
+    return { ...snapshot, spendingByModel, prices: { ...CREDIT_PRICE,
+      cvFiche: quote('cv_read', choice('cv_read')), cvTexte: Math.max(quote('cv_write', choice('cv_write')), quote('cv_read', choice('cv_read'))),
+      cvAdapte: quote('cv_write', choice('cv_write')), lettre: letter,
+      lettreRevisionExtra: Math.ceil(CREDIT_PRICE.lettreRevisionExtra * letter / 30),
+      navigation: quote('browser', choice('browser')) } };
+  };
   async function charged(kind, units, label, work, requestId = null, previous = null) {
     if (requestId && !/^[\w-]{8,100}$/.test(requestId)) throw new Error('Identifiant de requête invalide.');
     const key = `${kind}:${requestId || randomBytes(16).toString('hex')}`;
@@ -190,14 +211,23 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
     request.on('close', () => { clearInterval(ping); unsubscribe(); });
     return;
   }
-  if (path === '/api/credits' && request.method === 'GET') return send(response, 200, credits.snapshot());
+  if (path === '/api/credits' && request.method === 'GET') return send(response, 200, creditView());
+  if (path === '/api/models' && request.method === 'GET') {
+    const settings = tenant.modelSettings.snapshot();
+    return send(response, 200, { models: MODELS, stages: STAGES, efforts: EFFORTS, ...settings,
+      prices: Object.fromEntries(STAGES.map(stage => [stage.id, Object.fromEntries(MODELS.filter(model => stage.id !== 'cv_read' || model.pdf).map(model => [model.id, Object.fromEntries(EFFORTS.map(effort => [effort, quote(stage.id, { model: model.id, effort })]))]))])) });
+  }
+  if (path === '/api/models' && request.method === 'POST') {
+    try { const body = await readJson(request, 3000); return send(response, 200, tenant.modelSettings.save(body.stage, { model: body.model, effort: body.effort })); }
+    catch (error) { return send(response, 400, { error: error.message }); }
+  }
   if (path === '/api/letters' && request.method === 'GET') return send(response, 200, letterService.snapshot());
   if (path === '/api/letters' && request.method === 'POST') {
     try {
       const body = await readJson(request, 30_000);
       const revisions = body.parentId ? letterFamily(body.parentId).filter(x => x.parentId).length : 0;
-      const units = body.parentId ? (revisions < 2 ? 0 : CREDIT_PRICE.lettreRevisionExtra) : CREDIT_PRICE.lettre;
-      return send(response, 201, await charged('lettre', units, body.parentId ? 'Révision supplémentaire de lettre' : 'Lettre et deux révisions', () => letterService.generate(body), body.requestId, () => store.letters().find(letter => letter.requestId === body.requestId)));
+      const units = body.parentId ? (revisions < 2 ? 0 : Math.ceil(CREDIT_PRICE.lettreRevisionExtra * quote('letter', tenant.modelSettings.forStage('letter')) / 30)) : quote('letter', tenant.modelSettings.forStage('letter'));
+      return send(response, 201, await charged('lettre', units, `${body.parentId ? 'Révision supplémentaire de lettre' : 'Lettre et deux révisions'} · ${tenant.modelSettings.forStage('letter').model}`, () => letterService.generate(body), body.requestId, () => store.letters().find(letter => letter.requestId === body.requestId)));
     } catch (error) { return send(response, error.code === 'INSUFFICIENT_CREDITS' ? 402 : 400, { error: error.message, missing: error.missing }); }
   }
   if (path === '/api/letter-examples' && request.method === 'POST') {
@@ -260,8 +290,8 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
   if (path === '/api/cvs' && request.method === 'POST') {
     const body = await readJson(request, 8_000_000);
     try {
-      const cv = body.texte ? await charged('cv-texte', CREDIT_PRICE.cvTexte, 'CV mis en page et analysé', () => orchestrator.addCvFromText(body.nom, String(body.texte).slice(0, 20000)))
-        : await charged('cv-fiche', cvService ? CREDIT_PRICE.cvFiche : 0, 'Fiche IA du CV', () => orchestrator.addCvFromPdf(body.nom, Buffer.from(String(body.data || ''), 'base64')));
+      const cv = body.texte ? await charged('cv-texte', Math.max(quote('cv_write', tenant.modelSettings.forStage('cv_write')), quote('cv_read', tenant.modelSettings.forStage('cv_read'))), `CV mis en page et analysé · ${tenant.modelSettings.forStage('cv_write').model}`, () => orchestrator.addCvFromText(body.nom, String(body.texte).slice(0, 20000)))
+        : await charged('cv-fiche', cvService ? quote('cv_read', tenant.modelSettings.forStage('cv_read')) : 0, `Fiche IA du CV · ${tenant.modelSettings.forStage('cv_read').model}`, () => orchestrator.addCvFromPdf(body.nom, Buffer.from(String(body.data || ''), 'base64')));
       orchestrator.notifyAll();
       return send(response, 201, cvView(cv));
     } catch (error) { return send(response, error.code === 'INSUFFICIENT_CREDITS' ? 402 : 400, { error: error.message, missing: error.missing }); }
