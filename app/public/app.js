@@ -103,8 +103,14 @@ async function refreshHealth() {
   try {
     const h = await api('/api/health', { silent: true });
     const el = document.getElementById('health');
-    const label = h.gateway.ok ? (h.busy ? 'Agent au travail' : 'Agent connecté') : h.gateway.sleeping ? 'Machine en veille' : h.machine?.status === 'creating' || h.machine?.status === 'starting' ? 'Machine en préparation' : 'Agent indisponible';
-    el.innerHTML = `<span class="health-dot ${h.gateway.ok ? 'ok' : h.gateway.sleeping ? '' : 'ko'}"></span><span>${label}</span>`;
+    const label = h.gateway.ok ? (h.busy ? 'Agent au travail' : 'Agent connecté')
+      : !me?.user.agentEnabled ? 'Agent pas encore ouvert'
+      : h.gateway.sleeping ? 'Machine en veille'
+      : ['creating', 'starting'].includes(h.machine?.status) ? 'Machine en préparation'
+      : h.machine?.status === 'error' ? 'Machine en erreur'
+      : !h.machine || h.machine.status === 'none' ? 'Machine pas encore créée'
+      : 'Agent indisponible';
+    el.innerHTML = `<span class="health-dot ${h.gateway.ok ? 'ok' : h.gateway.sleeping || !me?.user.agentEnabled ? '' : 'ko'}"></span><span>${label}</span>`;
     el.title = h.gateway.ok ? '' : h.gateway.reason;
   } catch { /* géré par api() */ }
 }
