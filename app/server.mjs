@@ -63,7 +63,7 @@ const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCr
 await admin.bootstrap();
 await bootstrapDemo();
 await bootstrapSeedAccounts();
-cells.recover().catch(error => console.log(`3abd machines : reprise impossible — ${error.message}`));
+cells.recover().then(async () => cells.provisionPending(await db.listUsers())).catch(error => console.log(`3abd machines : reprise impossible — ${error.message}`));
 setInterval(() => db.purgeExpiredSessions().catch(() => {}), 3_600_000).unref();
 
 // Compte de démonstration : reprend les données du prototype mono-utilisateur, adresse confirmée, agent autorisé.
@@ -169,7 +169,7 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
     // Ne réveille jamais la machine : une machine en veille est signalée comme telle.
     const machine = user.agentEnabled ? await cells.state(user) : { status: 'none' };
     const gatewayState = !user.agentEnabled ? { ok: false, reason: 'agent non ouvert pour ce compte' }
-      : !tenant.rt ? { ok: false, reason: 'machine en préparation' }
+      : !tenant.rt ? { ok: false, reason: machine.status === 'error' ? 'machine pas encore créée (voir l’admin)' : 'machine en préparation' }
       : !tenant.rt.legacy && !cells.isAwake(user.id) ? { ok: false, sleeping: true, reason: 'machine en veille : elle démarre au lancement de l’agent' }
       : await tenant.rt.gateway.health();
     return send(response, 200, { gateway: gatewayState, machine, busy: orchestrator.isBusy(), queue: orchestrator.queueLength() });
