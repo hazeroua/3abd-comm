@@ -1,6 +1,7 @@
 // Fichiers à joindre : copie du PDF dans le Chrome de l'agent (service « browser »)
 // puis dépôt dans le champ fichier de la page, via le protocole DevTools (CDP).
 // Le dépôt passe par 3abd, pas par le modèle : le fichier déposé est exactement celui du dossier.
+import { basename } from 'node:path';
 
 export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/files', fetchImpl = fetch, WebSocketImpl = globalThis.WebSocket }) {
   const enabled = Boolean(filesUrl && token && cdpUrl);
@@ -21,7 +22,7 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     socket.onmessage = message => {
       const data = JSON.parse(typeof message.data === 'string' ? message.data : Buffer.from(message.data).toString());
       if (data.id && pending.has(data.id)) {
-        const { resolve, reject } = pending.get(data.id); pending.delete(data.id);
+        const { resolve, reject, timer } = pending.get(data.id); pending.delete(data.id); clearTimeout(timer);
         data.error ? reject(new Error(data.error.message)) : resolve(data.result);
       }
     };
@@ -29,9 +30,10 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
       async send(method, params = {}) {
         await opened;
         return new Promise((resolve, reject) => {
-          const callId = ++id; pending.set(callId, { resolve, reject });
+          const callId = ++id;
+          const timer = setTimeout(() => { if (pending.delete(callId)) reject(new Error(`CDP ${method} : délai dépassé`)); }, 15000);
+          pending.set(callId, { resolve, reject, timer });
           socket.send(JSON.stringify({ id: callId, method, params }));
-          setTimeout(() => { if (pending.delete(callId)) reject(new Error(`CDP ${method} : délai dépassé`)); }, 15000);
         });
       },
       close: () => socket.close(),
@@ -68,11 +70,20 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
       const found = await cdp.send('Runtime.evaluate', { expression: FIND_INPUT.replace('__HINT__', JSON.stringify(hint || '')) });
       const objectId = found?.result?.objectId;
       if (!objectId) throw new Error('aucun champ de dépôt de fichier sur la page');
-      await cdp.send('DOM.setFileInputFiles', { files: [path], objectId });
-      const check = await cdp.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this.files && this.files[0] ? this.files[0].name : null; }', returnByValue: true });
-      const name = check?.result?.value;
-      if (!name) throw new Error('le champ n’a pas accepté le fichier');
-      return { name, pageUrl: target.url };
+      try { await cdp.send('DOM.setFileInputFiles', { files: [path], objectId }); }
+      catch (cause) {
+        // Une réponse CDP perdue n'indique pas si l'événement change a été traité.
+        const error = new Error(`sélection du fichier non confirmée (${cause.message})`);
+        error.code = 'FILE_SELECTION_UNCERTAIN'; error.fileName = basename(path); error.pageUrl = target.url;
+        throw error;
+      }
+      // Le site peut remplacer le champ dès son événement "change". L'ancien
+      // objectId devient alors invalide, même si la sélection a abouti.
+      try {
+        const check = await cdp.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this.files && this.files[0] ? this.files[0].name : null; }', returnByValue: true });
+        if (check?.result?.value) return { name: check.result.value, pageUrl: target.url, verified: true };
+      } catch { /* sélection faite, état du nouveau formulaire à vérifier par l'agent */ }
+      return { name: basename(path), pageUrl: target.url, verified: false };
     } finally { cdp.close(); }
   }
 
