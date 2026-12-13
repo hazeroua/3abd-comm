@@ -32,6 +32,11 @@ test('photo : originale conservée, fond retiré séparément, PDF avec image pu
     await service.removeBackground();
     assert.equal(service.state().fondRetire, true);
     assert.deepEqual(service.read(), original, 'la retouche ne change pas l’original');
+    // Régression : la version détourée doit vraiment contenir de la transparence.
+    const meta = await sharp(service.read('processed')).metadata();
+    assert.equal(meta.hasAlpha, true, 'canal de transparence présent');
+    const { data: alpha } = await sharp(service.read('processed')).extractChannel(3).raw().toBuffer({ resolveWithObject: true });
+    assert.ok(alpha.some(v => v < 30), 'une partie de l’image est transparente');
     const withPhoto = await renderCvPdf(sampleCv, 'fr', service.read('processed'));
     const withoutPhoto = await renderCvPdf(sampleCv);
     assert.ok(withPhoto.includes(Buffer.from('/Subtype /Image')));
