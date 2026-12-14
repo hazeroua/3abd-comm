@@ -24,6 +24,7 @@ import { createCells } from './lib/cells.mjs';
 import { publicView, cvView } from './lib/views.mjs';
 import { createToolRegistry, httpStatus } from './lib/tools/registry.mjs';
 import { defineTools } from './lib/tools/catalog.mjs';
+import { createWebSearch } from './lib/web.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -70,6 +71,8 @@ const modelAvailable = (stage, id) => {
   return stage === 'browser' ? Boolean(browserRefs[provider]) : Boolean(providerKeys[provider]);
 };
 // Registre d'outils commun au dashboard, à l'agent conseiller et à Telegram (jalon 5).
+// Recherche web de l'agent : outil de recherche de Claude, sur la clé Anthropic.
+const webSearch = createWebSearch({ apiKey: env.ANTHROPIC_API_KEY, baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com', model: env.SEARCH_MODEL || 'claude-sonnet-5-5', onUsage: record });
 const tools = defineTools(createToolRegistry({ log: message => console.log(message) }));
 const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
 const accounts = createAccounts({ db, mailer, tenants, cells, env, welcomeCredits, welcomeCap });
@@ -164,7 +167,7 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
   };
   const charged = tenant.charged;
   // Les actions passent par le registre d'outils : mêmes règles, même journal que pour l'agent.
-  const toolCtx = { user, tenant, origin: 'dashboard', deps: { cvService, cells, quote, CREDIT_PRICE, AGENT_LOCKED, llm } };
+  const toolCtx = { user, tenant, origin: 'dashboard', deps: { cvService, cells, quote, CREDIT_PRICE, AGENT_LOCKED, llm, webSearch } };
   async function runTool(name, input, status = 200, callId = undefined, shape = result => result) {
     try { return send(response, status, shape(await tools.call(name, input, { ...toolCtx, callId }))); }
     catch (error) { return send(response, error.status || httpStatus(error), { error: error.message, code: error.code, missing: error.missing }); }

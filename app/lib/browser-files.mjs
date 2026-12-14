@@ -120,6 +120,32 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
       return targetInfos.filter(t => t.type === 'page' && !/^(?:devtools|chrome|about):/i.test(t.url || '')).map(t => `${t.url}\u0000${t.title || ''}`).sort().join('\n');
     } finally { cdp.close(); }
   }
+  // Lecture d'une page dans un onglet en arrière-plan du navigateur de l'étudiant (sites interactifs ou
+  // réservés aux membres connectés). L'onglet est fermé ensuite ; rien n'est cliqué ni saisi.
+  async function readPage(url) {
+    if (!enabled) throw new Error('Navigateur de l’étudiant indisponible.');
+    const cdp = await browserSession();
+    let targetId; let sessionId;
+    try {
+      ({ targetId } = await cdp.send('Target.createTarget', { url, background: true }));
+      ({ sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true }));
+      for (let i = 0; i < 40; i++) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        const state = await cdp.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true }, sessionId).catch(() => null);
+        if (state?.result?.value === 'complete') break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1500)); // contenu chargé après coup (listes d'offres)
+      const expression = `(() => ({ url: location.href, titre: document.title, texte: document.body ? document.body.innerText.slice(0, 20000) : '',
+        liens: [...document.querySelectorAll('a[href]')].slice(0, 600).map(a => ({ texte: (a.innerText || a.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 120), url: a.href })).filter(l => l.texte && /^https?:/.test(l.url)).slice(0, 150),
+        jsonld: [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0, 10).map(s => s.textContent) }))()`;
+      const result = await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, sessionId);
+      return result?.result?.value || null;
+    } finally {
+      if (sessionId) await cdp.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+      if (targetId) await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+      cdp.close();
+    }
+  }
   async function basicGoogleConsent() { return (await readGooglePages()).some(page => isBasicGoogleConsent(page.url, page.text)); }
 
   // Vérifie seulement la destination d'un onglet temporaire ; ne lit ni cookies, ni page, ni adresse du compte.
@@ -193,5 +219,5 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     } finally { cdp.close(); }
   }
 
-  return { enabled, upload, attach, openGoogle, checkGoogle, googleIntervention, basicGoogleConsent, pagesSignature };
+  return { enabled, upload, attach, openGoogle, checkGoogle, googleIntervention, basicGoogleConsent, pagesSignature, readPage };
 }
