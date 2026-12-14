@@ -79,7 +79,7 @@ const toolDeps = { cvService, cells, quote, CREDIT_PRICE, AGENT_LOCKED, llm, web
 // Agent conseiller : conversation (bulle du dashboard, bientôt Telegram), outils, veille d'offres.
 let advisor = null;
 defineAdvisorTools(tools, () => advisor);
-const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
+const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, autoSubmit: env.AUTO_SUBMIT !== '0', captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
 const accounts = createAccounts({ db, mailer, tenants, cells, env, welcomeCredits, welcomeCap });
 const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCredits, welcomeCap });
 advisor = createAdvisor({ tools, deps: toolDeps, getUser: id => db.userById(id), env,
@@ -97,6 +97,8 @@ cells.recover().then(async () => {
     const tenant = tenants.open(user.id);
     tenant.rt = await cells.runtime(user);
     if (await tenant.orchestrator.resumeBasicGoogleConsent()) console.log('3abd : reprise automatique d’une connexion Google basique.');
+    const submissions = tenant.orchestrator.resumePendingSubmissions();
+    if (submissions) console.log(`3abd : ${submissions} dossier(s) prêt(s) repris pour envoi automatique.`);
   }
 }).catch(error => console.log(`3abd machines : reprise impossible — ${error.message}`));
 setInterval(() => db.purgeExpiredSessions().catch(() => {}), 3_600_000).unref();
@@ -209,6 +211,17 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
       catch (error) { return send(response, httpStatus(error), { error: error.message }); }
       button.used = true; tenant.store.save();
       return send(response, 200, advisor.post(tenant, { role: 'etudiant', text: '✅ Envoi validé.' }));
+    }
+    // « Postuler » sur une offre proposée : la candidature est lancée au nom de l'étudiant (son clic).
+    if (button.kind === 'postuler') {
+      const offre = tenant.offers.get(button.offreId);
+      if (!offre) return send(response, 404, { error: 'Offre introuvable.' });
+      let created;
+      try { created = await tools.call('dossier_creer', { url: offre.url }, { ...toolCtx, origin: 'telegram' }); }
+      catch (error) { return send(response, httpStatus(error), { error: error.message, code: error.code }); }
+      tenant.offers.setStatus(offre.id, 'postulee', 'Bouton Postuler', 'etudiant');
+      button.used = true; tenant.store.save();
+      return send(response, 201, advisor.post(tenant, { role: 'etudiant', text: `🚀 Je postule : ${offre.titre}${offre.entreprise ? ` · ${offre.entreprise}` : ''}`, dossierId: created.id }));
     }
     if (button.kind === 'message') {
       button.used = true; tenant.store.save();
@@ -409,6 +422,7 @@ const server = http.createServer(async (request, response) => {
       if (!context) return;
       context.tenant.rt = await cells.runtime(context.user);
       context.tenant.orchestrator.resumeBasicGoogleConsent().catch(() => {});
+      context.tenant.orchestrator.resumePendingSubmissions();
       return await tenantContext.run(context.tenant, () => handleTenantApi(request, response, url, path, context));
     }
     if (request.method === 'GET') {

@@ -36,7 +36,7 @@ export function mountAdvisor({ api, go, toast }) {
   function render() {
     const feed = $('advisor-feed');
     const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
-    feed.innerHTML = messages.length ? messages.map(m => `<div class="advisor-msg advisor-${m.role}"><div class="advisor-bubble">${m.file ? `<div class="advisor-file">${m.file.type === 'pdf' ? '📄' : '🖼'} ${esc(m.file.nom)}</div>` : ''}${format(m.text)}<span class="advisor-time">${time(m.at)}</span></div>${m.buttons?.length ? `<div class="advisor-buttons">${m.buttons.map(b => `<button type="button" data-msg="${m.id}" data-btn="${b.id}" ${b.used ? 'disabled' : ''} class="${b.kind === 'valider' ? 'primary' : ''}">${esc(b.label)}${b.kind === 'lien' ? ' ↗' : ''}</button>`).join('')}</div>` : ''}</div>`).join('')
+    feed.innerHTML = messages.length ? messages.map(m => `<div class="advisor-msg advisor-${m.role}"><div class="advisor-bubble">${m.file ? `<div class="advisor-file">${m.file.type === 'pdf' ? '📄' : '🖼'} ${esc(m.file.nom)}</div>` : ''}${format(m.text)}<span class="advisor-time">${time(m.at)}</span></div>${m.buttons?.length ? `<div class="advisor-buttons">${m.buttons.map(b => `<button type="button" data-msg="${m.id}" data-btn="${b.id}" ${b.used ? 'disabled' : ''} class="${['valider', 'postuler'].includes(b.kind) ? 'primary' : ''}">${esc(b.label)}${b.kind === 'lien' ? ' ↗' : ''}</button>`).join('')}</div>` : ''}</div>`).join('')
       : '<div class="advisor-empty">Dis bonjour à ton agent : il cherche des offres pour toi, prépare tes candidatures et te prévient quand il faut valider.</div>';
     if (atBottom || open) feed.scrollTop = feed.scrollHeight;
     $('advisor-typing').hidden = !running;
@@ -99,6 +99,7 @@ export function mountAdvisor({ api, go, toast }) {
       const reply = await api('/api/advisor/button', { method: 'POST', body: { messageId: message.id, buttonId: button.id } });
       button.used = true; if (reply?.id) messages.push(reply);
       if (button.kind === 'valider') toast('Envoi validé : l’agent clique une seule fois sur « Envoyer ».');
+      if (button.kind === 'postuler') toast('Candidature lancée.');
       running = button.kind === 'message'; render(); refresh();
     } catch (error) { el.disabled = false; toast(error.message, 'error'); }
   });

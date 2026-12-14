@@ -31,11 +31,14 @@ test('veille : offres enregistrées, un seul message avec boutons ; bouton = ré
   await demo.call('/api/advisor/message', { text: '/veille' });
   const proposal = await wait(async () => (await demo.call('/api/advisor')).json.messages.find(m => m.role === 'agent' && /1 offre pour toi/.test(m.text)));
   assert.ok(proposal);
-  assert.deepEqual(proposal.buttons.map(b => b.kind), ['message', 'lien']);
+  assert.deepEqual(proposal.buttons.map(b => b.kind), ['postuler', 'message', 'lien']);
   assert.equal((await demo.call('/api/tools/offres_lister', { input: {} })).json[0].titre, 'Stage marketing');
   const click = await demo.call('/api/advisor/button', { messageId: proposal.id, buttonId: proposal.buttons[0].id });
   assert.equal(click.status, 201);
-  assert.equal(click.json.text, 'Je postule à Stage marketing chez Nova');
+  assert.match(click.json.text, /Je postule : Stage marketing/);
+  const dossier = (await demo.call(`/api/applications/${click.json.dossierId}`)).json;
+  assert.equal(dossier.url, 'https://portail.test/offre/veille', 'le clic de l’étudiant lance le dossier');
+  assert.equal((await demo.call('/api/tools/offres_lister', { input: {} })).json[0].statut, 'postulee');
   assert.equal((await demo.call('/api/advisor/button', { messageId: proposal.id, buttonId: proposal.buttons[0].id })).status, 409, 'un bouton ne sert qu’une fois');
 });
 
@@ -47,18 +50,17 @@ test('photo envoyée dans la conversation : l’agent l’utilise comme photo de
   assert.equal((await demo.call('/api/advisor/file', { name: 'x.exe', type: 'application/octet-stream', data: Buffer.from('MZ').toString('base64') })).status, 400);
 });
 
-test('dossier prêt : notification « À valider » avec bouton, seule voie de validation hors dashboard', async () => {
+test('dossier lancé par l’agent de lui-même : jamais envoyé sans le bouton « Valider l’envoi »', async () => {
   const demo = await loginDemo(app);
-  await demo.call('/api/advisor');
-  const created = await demo.call('/api/applications', { url: 'https://portail.test/offre/agent' });
-  assert.equal(created.status, 201);
-  const id = created.json.id;
-  const cvWait = await wait(async () => ['cv', 'review'].includes((await demo.call(`/api/applications/${id}`)).json.status) && (await demo.call(`/api/applications/${id}`)).json.status);
-  if (cvWait === 'cv') await demo.call(`/api/applications/${id}/cv`, { action: 'skip' });
+  await demo.call('/api/advisor/message', { text: 'Tu peux te débrouiller, lance le dossier' });
+  const id = await wait(async () => (await demo.call('/api/applications')).json.find(a => a.url === 'https://portail.test/offre/par-agent')?.id);
+  assert.ok(id, 'dossier créé par l’agent');
+  const status = await wait(async () => { const s = (await demo.call(`/api/applications/${id}`)).json.status; return ['cv', 'review'].includes(s) && s; }, 8000);
+  if (status === 'cv') await demo.call(`/api/applications/${id}/cv`, { action: 'skip' });
   const notice = await wait(async () => (await demo.call('/api/advisor')).json.messages.find(m => m.role === 'systeme' && /À valider/.test(m.text)), 8000);
-  assert.ok(notice, 'notification reçue');
+  assert.ok(notice, 'arrêt avant l’envoi et notification');
+  assert.equal((await demo.call(`/api/applications/${id}`)).json.status, 'review', 'pas d’envoi automatique');
   const validate = notice.buttons.find(b => b.kind === 'valider');
-  const done = await demo.call('/api/advisor/button', { messageId: notice.id, buttonId: validate.id });
-  assert.equal(done.status, 200);
-  assert.ok(await wait(async () => ['sending', 'confirmed'].includes((await demo.call(`/api/applications/${id}`)).json.status)), 'envoi lancé par le bouton de l’étudiant');
+  assert.equal((await demo.call('/api/advisor/button', { messageId: notice.id, buttonId: validate.id })).status, 200);
+  assert.ok(await wait(async () => ['sending', 'confirmed'].includes((await demo.call(`/api/applications/${id}`)).json.status)), 'envoi après le clic de l’étudiant');
 });

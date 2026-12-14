@@ -20,12 +20,15 @@ export function startFakeLlm() {
       if (Array.isArray(last.content) && last.content.some(b => b.type === 'tool_result')) {
         const results = last.content.map(b => String(b.content)).join(' ');
         stats.agentResults = (stats.agentResults || []).concat(results);
+        const offerId = results.match(/"offre":\{"id":"([\w-]{36})"/)?.[1];
+        const alreadySent = JSON.stringify(body.messages).includes('"name":"message_envoyer"');
+        if (/veille d'offres/.test(JSON.stringify(body.messages[0])) && offerId && !alreadySent) return reply([{ type: 'tool_use', id: 'toolu_v2', name: 'message_envoyer', input: { texte: '1 offre pour toi : Stage marketing · Nova · Lyon.', boutons: [{ label: 'Postuler', postuler_offre: offerId }, { label: 'Pas intéressé', reponse: 'Pas intéressé par Stage marketing chez Nova' }, { label: 'Voir', lien: 'https://jobs.example.com/stage-1' }] } }], 'tool_use');
         return reply([{ type: 'text', text: /veille/i.test(JSON.stringify(body.messages[0])) ? 'veille finie' : 'C’est noté : je cherche surtout à Lyon maintenant.' }]);
       }
       const text = typeof last.content === 'string' ? last.content : JSON.stringify(last.content);
       if (/veille d'offres/.test(text)) return reply([
-        { type: 'tool_use', id: 'toolu_v1', name: 'offre_enregistrer', input: { url: 'https://jobs.example.com/stage-1', titre: 'Stage marketing', entreprise: 'Nova', lieu: 'Lyon', piste: 'jobs.example.com' } },
-        { type: 'tool_use', id: 'toolu_v2', name: 'message_envoyer', input: { texte: '1 offre pour toi : Stage marketing · Nova · Lyon.', boutons: [{ label: 'Postuler', reponse: 'Je postule à Stage marketing chez Nova' }, { label: 'Voir', lien: 'https://jobs.example.com/stage-1' }] } }], 'tool_use');
+        { type: 'tool_use', id: 'toolu_v1', name: 'offre_enregistrer', input: { url: 'https://portail.test/offre/veille', titre: 'Stage marketing', entreprise: 'Nova', lieu: 'Lyon', piste: 'portail.test' } }], 'tool_use');
+      if (/lance le dossier/.test(text)) return reply([{ type: 'tool_use', id: 'toolu_d1', name: 'dossier_creer', input: { url: 'https://portail.test/offre/par-agent' } }], 'tool_use');
       if (/Lyon/.test(text)) return reply([{ type: 'text', text: 'Je note.' }, { type: 'tool_use', id: 'toolu_p1', name: 'recherche_profil_modifier', input: { ajouter: { lieux: ['Lyon'] }, raison: 'Il préfère Lyon' } }], 'tool_use');
       if (/fichier reçu/.test(text)) return reply([{ type: 'tool_use', id: 'toolu_f1', name: 'fichier_utiliser_comme_photo', input: { fichierId: text.match(/id ([\w-]{36})/)[1] } }], 'tool_use');
       return reply([{ type: 'text', text: 'Bonjour ! Dis-moi ce que tu cherches.' }]);
