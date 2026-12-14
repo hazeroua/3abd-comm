@@ -7,7 +7,7 @@ const ok = message => message ? `<div class="alert alert-success" role="status">
 const passwordHelp = '<span class="field-help">Au moins 15 caractères. Une phrase de passe est plus simple : « quatre mots que tu retiens ». Pas de règle de majuscule ou de symbole.</span>';
 
 export function renderAuth(screen, { error = '', notice = '', email = '', me = null } = {}) {
-  if (screen === 'signup') return `<section class="auth-card card card-pad">${brand}<h1 class="section-title">Crée ton compte</h1><p class="lead">Prépare tes CV et tes lettres, puis laisse l’agent remplir les formulaires de candidature. Rien ne part sans ta validation.</p>
+  if (screen === 'signup') return `<section class="auth-card card card-pad">${brand}<h1 class="section-title">Crée ton compte</h1><p class="lead">Prépare tes CV et tes lettres, puis choisis les offres auxquelles l’agent postulera pour toi. Chaque offre lancée peut être envoyée automatiquement.</p>
     <form id="signup-form" novalidate><div class="field"><label for="su-email">Adresse e-mail</label><input id="su-email" name="email" type="email" autocomplete="email" required value="${safe(email)}"></div>
     <div class="field"><label for="su-pw">Mot de passe</label><input id="su-pw" name="password" type="password" autocomplete="new-password" minlength="15" required>${passwordHelp}</div>
     <label class="check"><input type="checkbox" name="consent" required> J’accepte que 3abd conserve mes données de candidature pour me rendre ce service. Je peux les exporter ou les supprimer à tout moment.</label>

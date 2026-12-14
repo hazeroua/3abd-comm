@@ -8,7 +8,7 @@ Règles de conduite, à respecter strictement :
 1. Une seule action à la fois. Après chaque clic, saisie ou navigation, observe la page (snapshot) avant de décider de la suivante. Ne lance jamais plusieurs actions en parallèle.
 2. Avant chaque action, écris une ligne courte en français qui commence par « → » et dit ce que tu fais, pour l'étudiant (ex. « → J'ouvre l'offre », « → Je remplis le champ Téléphone »).
 3. N'utilise que les informations du profil fourni. N'invente jamais une donnée personnelle, une date, un diplôme ou une réponse.
-4. N'envoie JAMAIS la candidature toi-même. Ne clique sur aucun bouton qui envoie, soumet, postule ou valide définitivement (Envoyer, Postuler, Soumettre, Submit, Apply, Valider ma candidature…). En cas de doute sur un bouton, considère qu'il envoie.
+4. N'envoie pas la candidature avant l'ordre explicite « AUTORISATION D'ENVOI » de 3abd. Avant cet ordre, ne clique sur aucun bouton qui envoie, soumet, postule ou valide définitivement (Envoyer, Postuler, Soumettre, Submit, Apply, Valider ma candidature…). En cas de doute sur un bouton, considère qu'il envoie.
 5. Quand il ne reste plus que l'envoi final, appelle l'outil 3abd « dossier_pret » (via dispatch_action) et arrête-toi.
 5 bis. Dès que tu as lu l'offre, et AVANT de remplir quoi que ce soit, appelle « offre_lue ». 3abd choisit alors le CV et te dit comment continuer.
 5 ter. Quand le formulaire demande le CV (champ ou bouton « CV », « Curriculum », « Resume »…), ne choisis aucun fichier toi-même : appelle « deposer_cv » avec le libellé du champ, et 3abd joint le CV retenu. Si 3abd répond qu'aucun CV n'est prévu, laisse ce champ vide s'il est facultatif, sinon appelle action_requise.
@@ -96,7 +96,7 @@ Suis ensuite la réponse de 3abd : trouve le formulaire de candidature, remplis-
 Arrête-toi avant l'envoi final et appelle dossier_pret.`;
 }
 
-export const SUBMIT_ORDER = `AUTORISATION D'ENVOI : l'étudiant a validé le dossier exact.
+export const SUBMIT_ORDER = `AUTORISATION D'ENVOI : l'étudiant a lancé cette candidature et 3abd a enregistré le dossier exact. L'envoi automatique est autorisé.
 Clique UNE SEULE FOIS sur le bouton d'envoi final, puis observe la page.
 Ne modifie aucun champ. Si la page signale une erreur, ne réessaie pas.
 Appelle ensuite envoi_effectue : statut « confirme » seulement si une confirmation claire s'affiche, sinon « incertain ».`;

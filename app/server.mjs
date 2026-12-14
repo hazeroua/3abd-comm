@@ -74,7 +74,7 @@ const modelAvailable = (stage, id) => {
 // Recherche web de l'agent : outil de recherche de Claude, sur la clé Anthropic.
 const webSearch = createWebSearch({ apiKey: env.ANTHROPIC_API_KEY, baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com', model: env.SEARCH_MODEL || 'claude-sonnet-5-5', onUsage: record });
 const tools = defineTools(createToolRegistry({ log: message => console.log(message) }));
-const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
+const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, autoSubmit: env.AUTO_SUBMIT !== '0', captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
 const accounts = createAccounts({ db, mailer, tenants, cells, env, welcomeCredits, welcomeCap });
 const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCredits, welcomeCap });
 await admin.bootstrap();
@@ -88,6 +88,8 @@ cells.recover().then(async () => {
     const tenant = tenants.open(user.id);
     tenant.rt = await cells.runtime(user);
     if (await tenant.orchestrator.resumeBasicGoogleConsent()) console.log('3abd : reprise automatique d’une connexion Google basique.');
+    const submissions = tenant.orchestrator.resumePendingSubmissions();
+    if (submissions) console.log(`3abd : ${submissions} dossier(s) prêt(s) repris pour envoi automatique.`);
   }
 }).catch(error => console.log(`3abd machines : reprise impossible — ${error.message}`));
 setInterval(() => db.purgeExpiredSessions().catch(() => {}), 3_600_000).unref();
@@ -131,7 +133,6 @@ async function bootstrapSeedAccounts() {
 
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
-
 
 // Bureau distant : seulement celui de la machine de l'étudiant connecté, et seulement quand elle tourne.
 const vncAllowed = (user, tenant) => Boolean(user.agentEnabled && tenant.rt?.vncUrl && (tenant.rt.legacy || cells.isAwake(user.id)));
@@ -361,6 +362,7 @@ const server = http.createServer(async (request, response) => {
       if (!context) return;
       context.tenant.rt = await cells.runtime(context.user);
       context.tenant.orchestrator.resumeBasicGoogleConsent().catch(() => {});
+      context.tenant.orchestrator.resumePendingSubmissions();
       return await tenantContext.run(context.tenant, () => handleTenantApi(request, response, url, path, context));
     }
     if (request.method === 'GET') {
