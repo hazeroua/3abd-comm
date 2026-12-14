@@ -11,6 +11,25 @@ export function startFakeLlm() {
       res.writeHead(400, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'tool_choice: type "tool" and "any" are not supported for this model.' } }));
     }
+    if (body.tools?.some(t => t.name === 'message_envoyer')) {
+      // Agent conseiller scripté : un tour d'outils, puis une réponse.
+      stats.calls.push('agent');
+      stats.agentTools = body.tools.map(t => t.name);
+      const last = body.messages.at(-1);
+      const reply = (content, stop = 'end_turn') => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: `msg_${Date.now()}_${Math.random()}`, model: body.model, stop_reason: stop, usage: { input_tokens: 3000, output_tokens: 80 }, content })); };
+      if (Array.isArray(last.content) && last.content.some(b => b.type === 'tool_result')) {
+        const results = last.content.map(b => String(b.content)).join(' ');
+        stats.agentResults = (stats.agentResults || []).concat(results);
+        return reply([{ type: 'text', text: /veille/i.test(JSON.stringify(body.messages[0])) ? 'veille finie' : 'C’est noté : je cherche surtout à Lyon maintenant.' }]);
+      }
+      const text = typeof last.content === 'string' ? last.content : JSON.stringify(last.content);
+      if (/veille d'offres/.test(text)) return reply([
+        { type: 'tool_use', id: 'toolu_v1', name: 'offre_enregistrer', input: { url: 'https://jobs.example.com/stage-1', titre: 'Stage marketing', entreprise: 'Nova', lieu: 'Lyon', piste: 'jobs.example.com' } },
+        { type: 'tool_use', id: 'toolu_v2', name: 'message_envoyer', input: { texte: '1 offre pour toi : Stage marketing · Nova · Lyon.', boutons: [{ label: 'Postuler', reponse: 'Je postule à Stage marketing chez Nova' }, { label: 'Voir', lien: 'https://jobs.example.com/stage-1' }] } }], 'tool_use');
+      if (/Lyon/.test(text)) return reply([{ type: 'text', text: 'Je note.' }, { type: 'tool_use', id: 'toolu_p1', name: 'recherche_profil_modifier', input: { ajouter: { lieux: ['Lyon'] }, raison: 'Il préfère Lyon' } }], 'tool_use');
+      if (/fichier reçu/.test(text)) return reply([{ type: 'tool_use', id: 'toolu_f1', name: 'fichier_utiliser_comme_photo', input: { fichierId: text.match(/id ([\w-]{36})/)[1] } }], 'tool_use');
+      return reply([{ type: 'text', text: 'Bonjour ! Dis-moi ce que tu cherches.' }]);
+    }
     if (body.tools?.[0]?.type?.startsWith('web_search')) {
       // Recherche web : résultats bruts comme l'API (le domaine exclu est filtré côté API, on le renvoie quand même pour tester le filtre local).
       stats.calls.push('web_search');

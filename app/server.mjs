@@ -25,6 +25,7 @@ import { publicView, cvView } from './lib/views.mjs';
 import { createToolRegistry, httpStatus } from './lib/tools/registry.mjs';
 import { defineTools } from './lib/tools/catalog.mjs';
 import { createWebSearch } from './lib/web.mjs';
+import { createAdvisor, defineAdvisorTools } from './lib/advisor.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -74,9 +75,17 @@ const modelAvailable = (stage, id) => {
 // Recherche web de l'agent : outil de recherche de Claude, sur la clé Anthropic.
 const webSearch = createWebSearch({ apiKey: env.ANTHROPIC_API_KEY, baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com', model: env.SEARCH_MODEL || 'claude-sonnet-5-5', onUsage: record });
 const tools = defineTools(createToolRegistry({ log: message => console.log(message) }));
+const toolDeps = { cvService, cells, quote, CREDIT_PRICE, AGENT_LOCKED, llm, webSearch, record };
+// Agent conseiller : conversation (bulle du dashboard, bientôt Telegram), outils, veille d'offres.
+let advisor = null;
+defineAdvisorTools(tools, () => advisor);
 const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
 const accounts = createAccounts({ db, mailer, tenants, cells, env, welcomeCredits, welcomeCap });
 const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCredits, welcomeCap });
+advisor = createAdvisor({ tools, deps: toolDeps, getUser: id => db.userById(id), env,
+  prepare: async (tenant, user) => { tenant.rt = await cells.runtime(user); advisor.watch(tenant, user.id); },
+  runInTenant: (tenant, work) => tenantContext.run(tenant, work) });
+advisor.startScheduler(() => db.listUsers(), id => tenants.open(id));
 await admin.bootstrap();
 await bootstrapDemo();
 await bootstrapSeedAccounts();
@@ -167,7 +176,46 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
   };
   const charged = tenant.charged;
   // Les actions passent par le registre d'outils : mêmes règles, même journal que pour l'agent.
-  const toolCtx = { user, tenant, origin: 'dashboard', deps: { cvService, cells, quote, CREDIT_PRICE, AGENT_LOCKED, llm, webSearch } };
+  const toolCtx = { user, tenant, origin: 'dashboard', deps: toolDeps };
+  advisor.watch(tenant, user.id);
+  // ——— Conversation avec l'agent (simulation du canal Telegram) ———
+  if (path === '/api/advisor' && request.method === 'GET') {
+    const state = advisor.state(tenant);
+    const after = url.searchParams.get('after');
+    const index = after ? state.messages.findIndex(m => m.id === after) : -1;
+    return send(response, 200, { messages: (index >= 0 ? state.messages.slice(index + 1) : state.messages.slice(-80)), paused: Boolean(state.paused), running: advisor.isRunning(user.id), enabled: advisor.enabled });
+  }
+  if (path === '/api/advisor/message' && request.method === 'POST') {
+    const body = await readJson(request, 10_000);
+    if (!String(body.text || '').trim()) return send(response, 400, { error: 'Message vide.' });
+    return send(response, 201, await advisor.receive(tenant, user.id, { text: body.text }));
+  }
+  if (path === '/api/advisor/file' && request.method === 'POST') {
+    const body = await readJson(request, 9_000_000);
+    try {
+      const file = advisor.storeFile(tenant, { name: body.name, data: body.data, type: body.type });
+      return send(response, 201, await advisor.receive(tenant, user.id, { text: String(body.text || '').trim() || (file.type === 'pdf' ? 'Voici un document.' : 'Voici une image.'), file }));
+    } catch (error) { return send(response, 400, { error: error.message }); }
+  }
+  if (path === '/api/advisor/button' && request.method === 'POST') {
+    const body = await readJson(request, 2000);
+    const message = advisor.state(tenant).messages.find(m => m.id === body.messageId);
+    const button = message?.buttons?.find(b => b.id === body.buttonId);
+    if (!button) return send(response, 404, { error: 'Bouton introuvable.' });
+    if (button.used) return send(response, 409, { error: 'Déjà fait.' });
+    // « Valider l'envoi » : décision de l'étudiant, liée à l'empreinte du dossier au moment de la notification.
+    if (button.kind === 'valider') {
+      try { await tools.call('dossier_valider_envoi', { dossierId: button.dossierId, reportHash: button.reportHash || '' }, { ...toolCtx, origin: 'telegram' }); }
+      catch (error) { return send(response, httpStatus(error), { error: error.message }); }
+      button.used = true; tenant.store.save();
+      return send(response, 200, advisor.post(tenant, { role: 'etudiant', text: '✅ Envoi validé.' }));
+    }
+    if (button.kind === 'message') {
+      button.used = true; tenant.store.save();
+      return send(response, 201, await advisor.receive(tenant, user.id, { text: button.text }));
+    }
+    return send(response, 400, { error: 'Ce bouton s’ouvre dans le navigateur.' });
+  }
   async function runTool(name, input, status = 200, callId = undefined, shape = result => result) {
     try { return send(response, status, shape(await tools.call(name, input, { ...toolCtx, callId }))); }
     catch (error) { return send(response, error.status || httpStatus(error), { error: error.message, code: error.code, missing: error.missing }); }

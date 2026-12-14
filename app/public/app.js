@@ -1,4 +1,5 @@
 import { renderAuth, renderAccount, renderSetup, profileFromForm, renderSearchProfile } from './account.js';
+import { mountAdvisor } from './advisor-widget.js';
 
 const appRoot = document.getElementById('app');
 // Compte connecté (adresse, accès à l'agent, étapes de démarrage) et écran d'authentification affiché.
@@ -914,6 +915,7 @@ async function enter() {
   authScreen = null;
   await refreshMe();
   await boot();
+  mountAdvisor({ api, go, toast });
   await go('new');
 }
 
