@@ -395,6 +395,7 @@ const server = http.createServer(async (request, response) => {
       const context = await accounts.handle(request, response, path);
       if (!context) return;
       context.tenant.rt = await cells.runtime(context.user);
+      context.tenant.orchestrator.resumeBasicGoogleConsent().catch(() => {});
       return await tenantContext.run(context.tenant, () => handleTenantApi(request, response, url, path, context));
     }
     if (request.method === 'GET') {

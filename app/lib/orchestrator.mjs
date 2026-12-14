@@ -623,6 +623,27 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     return { item };
   }
 
+  let checkingBasicConsent = false;
+  async function resumeBasicGoogleConsent() {
+    const pending = store.all().filter(item => item.status === 'action' && !item.submitAttempted
+      && item.action?.type === 'prise_de_main' && item.action.message?.startsWith('Google demande ton accord pour connecter le portail.'));
+    if (pending.length !== 1 || checkingBasicConsent || lane.busy || lane.controlActive() || typeof browserFiles?.basicGoogleConsent !== 'function') return false;
+    checkingBasicConsent = true;
+    try {
+      if (!(await browserFiles.basicGoogleConsent())) return false;
+      const item = pending[0];
+      if (item.status !== 'action') return false;
+      const callId = item.pendingCall?.name === 'action_requise' ? item.pendingCall.callId : null;
+      const instruction = 'Observe la page Google actuelle. Si les seuls accès demandés sont le nom, la photo de profil et l’adresse e-mail, clique sur « Continuer », puis observe le résultat et poursuis la candidature. Si un autre accès ou un code est demandé, appelle action_requise.';
+      item.action = null; item.pendingCall = null;
+      setStatus(item, 'queued');
+      event(item, 'info', 'Connexion Google limitée au profil : l’agent reprend automatiquement.');
+      enqueue(item.id, async signal => { setStatus(item, 'running'); await agentStep(item, callId ? fco(callId, instruction) : instruction, signal, Boolean(callId)); });
+      return true;
+    } catch { return false; }
+    finally { checkingBasicConsent = false; }
+  }
+
   // Pendant une prise de main, l'image du navigateur se rafraîchit aussi.
   const controlTimer = setInterval(() => { const item = inControl(); if (item && !lane.busy) refreshCapture(item.id); }, captureEveryMs);
   controlTimer.unref?.();
@@ -663,7 +684,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   }
 
   return {
-    create, answer, approve, relaunch, stop, cancel, resume, takeControl, controlAction, releaseControl,
+    create, answer, approve, relaunch, stop, cancel, resume, takeControl, controlAction, releaseControl, resumeBasicGoogleConsent,
     cvDecision, addCvFromPdf, addCvFromText, notifyAll: () => { for (const listener of listeners) listener('cvs'); },
     capture: id => live.get(id)?.capture || null,
     // Capture à la demande (page ouverte, agent à l'arrêt), au plus une toutes les 2 secondes.
