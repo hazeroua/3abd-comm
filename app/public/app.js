@@ -153,7 +153,7 @@ function updateIdentity() {
   avatar.textContent = (name ? name.split(' ').map(w => w[0]).join('') : me.user.email[0]).slice(0, 2).toUpperCase();
   avatar.title = me.user.email;
   const note = document.getElementById('sidebar-note');
-  if (note) note.textContent = me.user.agentEnabled ? 'Rien n’est envoyé sans ta validation.' : 'Agent bientôt disponible pour ton compte. Prépare déjà ton profil, tes CV et tes lettres.';
+  if (note) note.textContent = me.user.agentEnabled ? 'Une offre lancée peut être envoyée automatiquement.' : 'Agent bientôt disponible pour ton compte. Prépare déjà ton profil, tes CV et tes lettres.';
 }
 // ——— Ma machine : le navigateur personnel de l'étudiant (connexion Google, portails) ———
 function renderMachine() {
@@ -252,11 +252,11 @@ function renderNew() {
   const agentOpen = me?.user.agentEnabled;
   const launcher = agentOpen ? `<p>Profil utilisé : ${safe(fullName || 'à compléter dans Mon compte')}.</p>
   <form id="offer-form">` : `<div class="alert alert-info"><strong>L’agent arrive bientôt pour ton compte</strong>Nous ouvrons l’agent de candidature progressivement. En attendant, complète ton profil, ajoute tes CV et prépare tes lettres : tout sera prêt le jour où il s’ouvre.</div><div class="button-row"><button class="btn btn-primary" type="button" data-nav="account">Compléter mon profil</button><button class="btn btn-outline" type="button" data-nav="cvs">Ajouter un CV</button></div><form id="offer-form" hidden>`;
-  return `${heading('NOUVELLE CANDIDATURE', 'Colle une offre, l’agent s’occupe du reste.', 'L’agent ouvre l’offre, remplit le formulaire et s’arrête avant l’envoi. Tu valides avant que quoi que ce soit parte.')}
+  return `${heading('NOUVELLE CANDIDATURE', 'Colle une offre, l’agent s’occupe du reste.', 'En lançant cette offre, tu autorises l’agent à envoyer une seule candidature dès que le formulaire est prêt. Il te prévient seulement si une action de ta part est nécessaire.')}
   ${renderSetup(me)}
-  <div class="grid-2"><section class="card hero-card"><h2>Lancer l’agent</h2>${launcher}<div class="field"><label for="offer-url">Lien de l’offre</label><input id="offer-url" name="url" type="url" required placeholder="https://..."><span class="field-help">Une même offre ne crée jamais deux dossiers ni deux débits. Les crédits sont réservés au lancement, puis débités quand le dossier est prêt à relire.</span></div>
-  ${formError ? `<div class="alert alert-error" role="alert">${safe(formError)}</div>` : ''}<div class="button-row"><button class="btn btn-primary" type="submit">Lancer l’agent · ${creditLabel(credits?.prices.navigation || 190)} →</button><button class="btn btn-outline" type="button" data-action="sample">Formulaire de test</button></div></form></section>
-  <aside class="card side-card"><h3>Ce qui se passe</h3><div class="mini-step"><span class="step-number">1</span><span>L’agent OpenClaw ouvre l’offre dans son navigateur.</span></div><div class="mini-step"><span class="step-number">2</span><span>Tu vois chaque étape et l’écran de l’agent en direct.</span></div><div class="mini-step"><span class="step-number">3</span><span>Il s’arrête avant l’envoi. Tu relis, tu valides, il envoie une seule fois.</span></div></aside></div>
+  <div class="grid-2"><section class="card hero-card"><h2>Lancer l’agent</h2>${launcher}<div class="field"><label for="offer-url">Lien de l’offre</label><input id="offer-url" name="url" type="url" required placeholder="https://..."><span class="field-help">Une même offre ne crée jamais deux dossiers ni deux débits. Les crédits sont réservés au lancement, puis débités quand le dossier est prêt à envoyer.</span></div>
+  ${formError ? `<div class="alert alert-error" role="alert">${safe(formError)}</div>` : ''}<div class="button-row"><button class="btn btn-primary" type="submit">Lancer et postuler automatiquement · ${creditLabel(credits?.prices.navigation || 190)} →</button><button class="btn btn-outline" type="button" data-action="sample">Formulaire de test</button></div></form></section>
+  <aside class="card side-card"><h3>Ce qui se passe</h3><div class="mini-step"><span class="step-number">1</span><span>L’agent OpenClaw ouvre l’offre dans son navigateur.</span></div><div class="mini-step"><span class="step-number">2</span><span>Tu vois chaque étape et l’écran de l’agent en direct.</span></div><div class="mini-step"><span class="step-number">3</span><span>Il envoie une seule fois quand le formulaire est prêt, puis conserve la confirmation.</span></div></aside></div>
   ${list.length ? `<section style="margin-top:37px"><h2 class="section-title">Dossiers récents</h2><div class="application-list">${list.slice(0, 3).map(row).join('')}</div></section>` : ''}`;
 }
 

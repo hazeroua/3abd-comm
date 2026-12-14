@@ -28,7 +28,7 @@ export function createLane() {
   return lane;
 }
 
-export function createOrchestrator({ store, gateway, profile, googleSession = () => ({ ready: false }), saveGoogleSession = () => {}, cvService = null, browserFiles = null, photoService = null, credits = null, modelSettings = null, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
+export function createOrchestrator({ store, gateway, profile, googleSession = () => ({ ready: false }), saveGoogleSession = () => {}, cvService = null, browserFiles = null, photoService = null, credits = null, modelSettings = null, autoSubmit = false, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
   const listeners = new Set();
   const live = new Map(); // id -> { capture, narration }
   const me = {};
@@ -89,7 +89,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     const id = randomUUID();
     const item = {
       id, url, canonicalUrl: canonical, createdAt: now(), updatedAt: now(),
-      status: 'queued', offre: null, events: [], responseId: null, pendingCall: null,
+      status: 'queued', autoSubmit, offre: null, events: [], responseId: null, pendingCall: null,
       report: null, action: null, result: null, captures: [], submitAttempted: false,
     };
     reserveNavigation(item);
@@ -494,8 +494,9 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
       item.reportHash = hashReport(call.args);
       if (call.args.offre) item.offre = call.args.offre;
       await keepCapture(item, 'formulaire-rempli');
-      setStatus(item, 'review');
       settleNavigation(item, true);
+      if (item.autoSubmit && queueSubmission(item, 'lancement')) return;
+      setStatus(item, 'review');
       event(item, 'info', 'Formulaire rempli. Dossier prêt à relire, rien n’a été envoyé.');
     } else if (call.name === 'action_requise') {
       item.action = call.args;
@@ -663,28 +664,47 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     return { item };
   }
 
-  function approve(id, reportHash) {
-    const item = store.get(id);
-    if (!item || item.status !== 'review') return { error: "Ce dossier n'est pas à valider." };
-    if (item.submitAttempted) return { error: 'Envoi déjà tenté : pas de second envoi.' };
-    if (!reportHash || reportHash !== item.reportHash) return { error: 'Le dossier a changé depuis ton affichage. Relis-le avant de valider.' };
+  function queueSubmission(item, source) {
+    if (item.submitAttempted || !item.reportHash || !item.pendingCall?.callId) return false;
     item.submitAttempted = true;
-    item.approval = { at: now(), reportHash };
+    item.approval = { at: now(), reportHash: item.reportHash, source };
     setStatus(item, 'sending');
-    event(item, 'info', 'Dossier validé. L’agent clique une seule fois sur l’envoi.');
-    const callId = item.pendingCall?.callId;
-    enqueue(id, async () => {
+    event(item, 'info', source === 'lancement' ? 'Formulaire rempli. Envoi automatique autorisé par le lancement de cette offre.' : 'Dossier validé. L’agent clique une seule fois sur l’envoi.');
+    const callId = item.pendingCall.callId;
+    enqueue(item.id, async () => {
       // Pas de signal d'arrêt pendant l'envoi : couper au milieu laisserait un clic incertain.
       const result = await turn(item, [{ type: 'function_call_output', call_id: callId, output: SUBMIT_ORDER }]);
       const done = result.calls.find(c => c.name === 'envoi_effectue');
       if (done) return finishSubmit(item, done.args);
       return finishSubmit(item, { statut: 'incertain', confirmation: '' });
     });
+    return true;
+  }
+
+  function approve(id, reportHash) {
+    const item = store.get(id);
+    if (!item || item.status !== 'review') return { error: "Ce dossier n'est pas à valider." };
+    if (item.submitAttempted) return { error: 'Envoi déjà tenté : pas de second envoi.' };
+    if (!reportHash || reportHash !== item.reportHash) return { error: 'Le dossier a changé depuis ton affichage. Relis-le avant de valider.' };
+    if (!queueSubmission(item, 'validation')) return { error: 'Le dossier ne peut pas être envoyé : étape finale introuvable.' };
     return { item };
   }
 
+  function resumePendingSubmissions() {
+    if (!autoSubmit) return 0;
+    let count = 0;
+    for (const item of store.all()) {
+      if (item.status !== 'review' || item.submitAttempted || !item.reportHash || !item.pendingCall?.callId) continue;
+      const updated = Date.parse(item.updatedAt || '');
+      if (!Number.isFinite(updated) || Date.now() - updated > 60 * 60_000) continue;
+      item.autoSubmit = true;
+      if (queueSubmission(item, 'lancement')) count++;
+    }
+    return count;
+  }
+
   return {
-    create, answer, approve, relaunch, stop, cancel, resume, takeControl, controlAction, releaseControl, resumeBasicGoogleConsent,
+    create, answer, approve, relaunch, stop, cancel, resume, takeControl, controlAction, releaseControl, resumeBasicGoogleConsent, resumePendingSubmissions,
     cvDecision, addCvFromPdf, addCvFromText, notifyAll: () => { for (const listener of listeners) listener('cvs'); },
     capture: id => live.get(id)?.capture || null,
     // Capture à la demande (page ouverte, agent à l'arrêt), au plus une toutes les 2 secondes.

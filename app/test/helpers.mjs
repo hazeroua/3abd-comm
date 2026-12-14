@@ -13,7 +13,7 @@ export const ADMIN = { email: 'admin@3abd.test', password: 'phrase de passe admi
 export async function startApp(port, extraEnv = {}) {
   const dataDir = extraEnv.DATA_DIR || mkdtempSync(join(tmpdir(), '3abd-'));
   const env = {
-    ...process.env, PORT: String(port), DATA_DIR: dataDir, NODE_ENV: 'test', EMAIL_TRANSPORT: 'file', PASSWORD_BREACH_CHECK: 'off', RATE_LIMIT_SCALE: '50',
+    ...process.env, PORT: String(port), DATA_DIR: dataDir, NODE_ENV: 'test', EMAIL_TRANSPORT: 'file', PASSWORD_BREACH_CHECK: 'off', RATE_LIMIT_SCALE: '50', AUTO_SUBMIT: '0',
     DEMO_ACCOUNT_EMAIL: DEMO.email, DEMO_ACCOUNT_PASSWORD: DEMO.password, ADMIN_EMAIL: ADMIN.email, ADMIN_BOOTSTRAP_PASSWORD: ADMIN.password,
     SESSION_SECRET: 'secret-de-test', OPENCLAW_GATEWAY_URL: 'http://127.0.0.1:1', OPENCLAW_GATEWAY_TOKEN: 'x', ...extraEnv,
   };

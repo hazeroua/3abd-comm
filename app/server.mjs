@@ -66,7 +66,7 @@ const modelAvailable = (stage, id) => {
   const provider = id.split('/')[0];
   return stage === 'browser' ? Boolean(browserRefs[provider]) : Boolean(providerKeys[provider]);
 };
-const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
+const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, autoSubmit: env.AUTO_SUBMIT !== '0', captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
 const accounts = createAccounts({ db, mailer, tenants, cells, env, welcomeCredits, welcomeCap });
 const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCredits, welcomeCap });
 await admin.bootstrap();
@@ -80,6 +80,8 @@ cells.recover().then(async () => {
     const tenant = tenants.open(user.id);
     tenant.rt = await cells.runtime(user);
     if (await tenant.orchestrator.resumeBasicGoogleConsent()) console.log('3abd : reprise automatique d’une connexion Google basique.');
+    const submissions = tenant.orchestrator.resumePendingSubmissions();
+    if (submissions) console.log(`3abd : ${submissions} dossier(s) prêt(s) repris pour envoi automatique.`);
   }
 }).catch(error => console.log(`3abd machines : reprise impossible — ${error.message}`));
 setInterval(() => db.purgeExpiredSessions().catch(() => {}), 3_600_000).unref();
@@ -126,7 +128,7 @@ const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'u
 
 function publicView(item, full = false) {
   const view = {
-    id: item.id, url: item.url, status: item.status, offre: item.offre, createdAt: item.createdAt, updatedAt: item.updatedAt,
+    id: item.id, url: item.url, status: item.status, autoSubmit: Boolean(item.autoSubmit), offre: item.offre, createdAt: item.createdAt, updatedAt: item.updatedAt,
     action: item.action, result: item.result, submitAttempted: item.submitAttempted,
     cv: item.cv ? { cvId: item.cv.cvId, nom: item.cv.nom, verdict: item.cv.verdict, fige: item.cv.fige, choix: item.cv.choix, depose: item.cv.depose, generation: item.cv.generation, erreurGeneration: item.cv.erreurGeneration, proposition: item.cv.proposition } : null,
     creditBudgetReached: Boolean(item.creditBudgetReached),
@@ -405,6 +407,7 @@ const server = http.createServer(async (request, response) => {
       if (!context) return;
       context.tenant.rt = await cells.runtime(context.user);
       context.tenant.orchestrator.resumeBasicGoogleConsent().catch(() => {});
+      context.tenant.orchestrator.resumePendingSubmissions();
       return await tenantContext.run(context.tenant, () => handleTenantApi(request, response, url, path, context));
     }
     if (request.method === 'GET') {
