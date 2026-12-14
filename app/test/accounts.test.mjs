@@ -75,6 +75,16 @@ test('sécurité des requêtes : CSRF, autre origine, cookies', async () => {
   assert.match(login.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
 });
 
+test('Google dans la machine : état privé et connexion réservée aux comptes avec agent', async () => {
+  const student = await signupVerified(app, 'google@3abd.test');
+  const state = await student.call('/api/machine');
+  assert.equal(state.status, 200);
+  assert.equal(state.json.google.ready, false);
+  assert.equal((await student.call('/api/machine/google/open', {})).status, 403);
+  assert.equal((await student.call('/api/machine/google/check', {})).status, 403);
+  assert.equal((await client(app.base).call('/api/machine')).status, 401);
+});
+
 test('isolation : un étudiant ne voit jamais les données d’un autre', async () => {
   const a = await signupVerified(app, 'alice@3abd.test');
   const b = await signupVerified(app, 'bob@3abd.test');

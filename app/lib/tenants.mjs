@@ -75,6 +75,18 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
     const browserFiles = viaCell(rt => rt.browserFiles, noFiles);
     tenant.gateway = gateway;
     tenant.profile = readProfile;
+    const googleFile = join(dir, 'google-session.json');
+    tenant.googleSession = () => {
+      try {
+        const state = JSON.parse(readFileSync(googleFile, 'utf8'));
+        return { ready: state.ready === true, checkedAt: state.checkedAt || null, uncertain: state.uncertain === true };
+      } catch { return { ready: false, checkedAt: null, uncertain: false }; }
+    };
+    tenant.saveGoogleSession = result => {
+      const state = { ready: result.ready === true, uncertain: result.uncertain === true, checkedAt: new Date().toISOString() };
+      writeFileSync(`${googleFile}.tmp`, JSON.stringify(state)); renameSync(`${googleFile}.tmp`, googleFile);
+      return state;
+    };
     tenant.saveProfile = input => {
       const profile = cleanProfile(input);
       writeFileSync(`${profileFile}.tmp`, JSON.stringify(profile, null, 1)); renameSync(`${profileFile}.tmp`, profileFile);
@@ -83,7 +95,7 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
     tenant.photoService = createPhotoService(dir);
     tenant.letterService = createLetterService({ store, llm });
     tenant.orchestrator = createOrchestrator({
-      store, gateway, profile: readProfile, cvService, browserFiles, photoService: tenant.photoService, credits, modelSettings: tenant.modelSettings,
+      store, gateway, profile: readProfile, googleSession: tenant.googleSession, saveGoogleSession: tenant.saveGoogleSession, cvService, browserFiles, photoService: tenant.photoService, credits, modelSettings: tenant.modelSettings,
       captureEveryMs, resizeOnControl, lane: tenant.lane, log,
       // Avant chaque travail de l'agent : on réveille la machine de l'étudiant si elle dort.
       runInContext: work => tenantContext.run(tenant, async () => {

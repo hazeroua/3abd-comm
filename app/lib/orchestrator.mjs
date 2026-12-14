@@ -28,7 +28,7 @@ export function createLane() {
   return lane;
 }
 
-export function createOrchestrator({ store, gateway, profile, cvService = null, browserFiles = null, photoService = null, credits = null, modelSettings = null, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
+export function createOrchestrator({ store, gateway, profile, googleSession = () => ({ ready: false }), saveGoogleSession = () => {}, cvService = null, browserFiles = null, photoService = null, credits = null, modelSettings = null, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
   const listeners = new Set();
   const live = new Map(); // id -> { capture, narration }
   const me = {};
@@ -472,6 +472,7 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
       event(item, 'info', 'Formulaire rempli. Dossier prêt à relire, rien n’a été envoyé.');
     } else if (call.name === 'action_requise') {
       item.action = call.args;
+      if (call.args.raison_connexion === 'google_reconnexion') saveGoogleSession({ ready: false });
       await keepCapture(item, 'action-requise');
       setStatus(item, 'action');
       event(item, 'info', `Action requise : ${call.args.message}`);
@@ -488,7 +489,7 @@ export function createOrchestrator({ store, gateway, profile, cvService = null, 
   async function runFill(item, signal) {
     setStatus(item, 'running');
     event(item, 'info', "L'agent ouvre l'offre.");
-    await agentStep(item, fillPrompt(item, typeof profile === "function" ? profile() : profile), signal);
+    await agentStep(item, fillPrompt(item, typeof profile === "function" ? profile() : profile, googleSession().ready), signal);
   }
 
   async function finishSubmit(item, args) {

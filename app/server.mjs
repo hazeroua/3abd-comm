@@ -195,13 +195,24 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
       : await tenant.rt.gateway.health();
     return send(response, 200, { gateway: gatewayState, machine, busy: orchestrator.isBusy(), queue: orchestrator.queueLength() });
   }
-  if (path === '/api/machine' && request.method === 'GET') return send(response, 200, await cells.state(user));
+  if (path === '/api/machine' && request.method === 'GET') return send(response, 200, { ...await cells.state(user), google: tenant.googleSession() });
   if (path === '/api/machine/wake' && request.method === 'POST') {
     if (!user.agentEnabled) return send(response, 403, { error: AGENT_LOCKED, code: 'AGENT_LOCKED' });
     if (!tenant.rt) return send(response, 409, { error: 'Ta machine est en cours de préparation. Réessaie dans quelques minutes.' });
     if (!tenant.rt.legacy && !cells.isAwake(user.id)) cells.wake(user.id).catch(error => console.log(`3abd machines : réveil impossible — ${error.message}`));
     cells.touch(user.id);
-    return send(response, 202, await cells.state(user));
+    return send(response, 202, { ...await cells.state(user), google: tenant.googleSession() });
+  }
+  if (path === '/api/machine/google/open' || path === '/api/machine/google/check') {
+    if (request.method !== 'POST') return send(response, 405, { error: 'Méthode non autorisée.' });
+    if (!user.agentEnabled) return send(response, 403, { error: AGENT_LOCKED, code: 'AGENT_LOCKED' });
+    if (!tenant.rt?.browserFiles?.enabled || (!tenant.rt.legacy && !cells.isAwake(user.id))) return send(response, 409, { error: 'Démarre ta machine avant de te connecter à Google.' });
+    if (orchestrator.isBusy() || tenant.lane.controlActive()) return send(response, 409, { error: 'Un dossier utilise le navigateur. Termine ou mets en pause ce travail avant de configurer Google.' });
+    try {
+      if (path.endsWith('/open')) { await tenant.rt.browserFiles.openGoogle(); return send(response, 200, { ok: true }); }
+      const state = tenant.saveGoogleSession(await tenant.rt.browserFiles.checkGoogle());
+      return send(response, 200, state);
+    } catch (error) { return send(response, 503, { error: `Vérification du navigateur impossible : ${error.message}` }); }
   }
   if (path === '/api/stream') {
     response.writeHead(200, { ...security, 'content-type': 'text/event-stream', connection: 'keep-alive' });
