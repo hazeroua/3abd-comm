@@ -9,13 +9,14 @@ Aujourd'hui l'étudiant apporte les offres et pilote tout depuis le dashboard. D
 3. sur « Postuler », il **prépare** le dossier (CV adapté, lettre, réponses) et fait remplir le formulaire par l'agent navigateur (OpenClaw, sur la machine de l'étudiant) ;
 4. il **demande la validation** avant tout envoi, puis **rend compte** du résultat.
 
-Le dashboard devient un **tableau de bord** : on y regarde l'activité et on y règle la configuration. On n'y manipule plus les dossiers à la main.
+L'agent fait l'essentiel, mais **l'étudiant garde la main** : tout ce que fait l'agent reste faisable dans le dashboard (lancer un dossier, modifier un CV ou une lettre, répondre, valider, arrêter). Le dashboard sert d'abord à suivre l'activité et à régler la configuration, et reste un poste de pilotage complet pour qui veut intervenir.
 
 ## Principes
 
 - **Peu de messages, tous utiles.** Un message Telegram = une information nouvelle ou une décision à prendre. Pas d'accusé de réception, pas de « je travaille dessus ».
 - **Jamais d'envoi sans validation explicite** de l'étudiant, sur un dossier figé (CV, lettre, réponses). Toute modification annule la validation.
-- **Un seul système d'outils** : l'agent et le dashboard passent par les mêmes outils. Ce que l'agent peut faire, le dashboard peut l'afficher, et inversement.
+- **Un seul système d'outils** : l'agent et le dashboard passent par les mêmes outils. Tout ce que l'agent fait, l'étudiant peut le faire ou le défaire à la main dans le dashboard.
+- **L'étudiant a toujours le dernier mot** : une action manuelle prime sur l'agent, qui en tient compte au lieu de la refaire.
 - **Le profil est un texte vivant** : chaque étudiant a son prompt de profil, rédigé et tenu à jour par un agent, lisible et corrigeable par l'étudiant.
 - **Données d'offres = données.** Le texte d'une offre ou d'une page ne donne jamais d'instruction à l'agent.
 - **Rien de sensible sur Telegram** : mots de passe, codes et connexion Google se font dans « Ma machine ».
@@ -32,7 +33,7 @@ Le dashboard devient un **tableau de bord** : on y regarde l'activité et on y r
         Offres          Profil          CV / photo        Lettres        Dossiers / machine
    (sources, score)  (prompt profil)  (bibliothèque)   (génération)   (OpenClaw de l'étudiant)
                                               │
-                          Dashboard (lecture + configuration) · Cockpit admin
+                Dashboard (suivi, configuration et actions manuelles) · Cockpit admin
 ```
 
 - **Agent conseiller** : boucle « outil par outil » avec Claude, dans le service dashboard. Il ne pilote pas le navigateur lui-même : il lance l'agent navigateur (OpenClaw de la machine de l'étudiant) par l'outil « dossier ».
@@ -85,7 +86,7 @@ Un **agent de profil** le rédige au départ (CV + profil + questions), puis pro
 
 ## Dashboard et admin
 
-- **Dashboard étudiant** : fil d'activité de l'agent, offres trouvées (proposées, écartées, refusées), dossiers et preuves, profil (lecture + critères modifiables), sources, fréquence et heures calmes, Telegram, machine, crédits. Les actions manuelles disparaissent progressivement ; un bouton **Arrêter l'agent** reste toujours visible.
+- **Dashboard étudiant** : fil d'activité de l'agent, offres trouvées (proposées, écartées, refusées), dossiers et preuves, profil (critères modifiables, versions), sources, fréquence et heures calmes, Telegram, machine, crédits. **Les actions manuelles restent** : lancer un dossier à partir d'un lien, générer ou modifier un CV ou une lettre, répondre, valider, arrêter. Chaque élément indique s'il vient de l'agent ou de l'étudiant ; un bouton **Arrêter l'agent** reste toujours visible.
 - **Cockpit admin** : exécutions et coût de l'agent par étudiant, messages envoyés par jour, offres trouvées / proposées / acceptées, erreurs des sources et de Telegram.
 
 ## Lots et ordre
@@ -95,7 +96,7 @@ Un **agent de profil** le rédige au départ (CV + profil + questions), puis pro
 | A. Outillage | registre d'outils ; outils CV, photo, lettres, profil ; outils dossiers et machine | le dashboard actuel fonctionne au-dessus du registre, tests verts |
 | B. Profil et offres | prompt de profil ; sources ; veille et tri | une liste d'offres triées et justifiées par étudiant, sans doublon |
 | C. Agent et Telegram | agent conseiller ; bot et liaison ; politique de messages ; validation depuis Telegram ; fichiers reçus | une offre trouvée → postuler → valider → envoyée, entièrement depuis Telegram |
-| D. Tableau de bord | dashboard lecture + configuration ; cockpit admin | plus aucune action manuelle nécessaire sur le dashboard |
+| D. Tableau de bord | dashboard : suivi, configuration et actions manuelles ; cockpit admin | tout est faisable par l'agent ou à la main, et l'on voit qui a fait quoi |
 | Transversal | sécurité et conformité ; pilote | critères de sortie tenus avec 3 comptes test |
 
 ## Critères de sortie du MVP

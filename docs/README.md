@@ -11,7 +11,7 @@
 | [Configuration](configuration.md) | Profil, CV, modèles de lettre et d'e-mail, retours et versions. |
 | [Lettres de motivation](lettres-de-motivation.md) | Bibliothèque d'exemples, lettres IA, retours, prompt global Markdown et historique. |
 | [Crédits et prix](credits-et-prix.md) | Comparaison des API, coût d'une candidature, packs étudiants, marge et conditions de lancement. |
-| [Agent autonome et Telegram](agent-autonome.md) | Plan du jalon 5 : veille d'offres, prompt de profil, système d'outils, Telegram, dashboard en lecture et configuration. |
+| [Agent autonome et Telegram](agent-autonome.md) | Plan du jalon 5 : veille d'offres, prompt de profil, système d'outils, Telegram, dashboard de suivi et de configuration où l'étudiant garde la main. |
 | [Comptes étudiants et admin](comptes-et-admin.md) | Inscription libre, sécurité, crédits individuels, isolation d'OpenClaw et dashboard administrateur. |
 | [Interface](interface.md) | Dashboard épuré, suivi d'OpenClaw et règles de présentation. |
 | [Maquettes du lancement et du suivi](maquettes-lancement-suivi.md) | Écrans reliés du premier jalon, dont compte portail et reprise. |
