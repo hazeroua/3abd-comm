@@ -26,6 +26,6 @@ export function quote(stageId, choice) {
 export function defaultSettings() { return Object.fromEntries(STAGES.map(stage => [stage.id, { model: stage.defaultModel, effort: 'auto' }])); }
 export function stageForCall(name) {
   if (['fiche_cv', 'style_cv'].includes(name)) return 'cv_read';
-  if (['verdict_cv', 'cv_adapte', 'cv_colle'].includes(name)) return 'cv_write';
+  if (['verdict_cv', 'cv_adapte', 'cv_colle', 'profil_recherche'].includes(name)) return 'cv_write';
   return 'letter';
 }

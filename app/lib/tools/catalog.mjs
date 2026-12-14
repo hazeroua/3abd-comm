@@ -3,6 +3,7 @@
 import { ToolError } from './registry.mjs';
 import { publicView, cvView } from '../views.mjs';
 import { cleanProfile, profileComplete, PROFILE_FIELDS } from '../tenants.mjs';
+import { SEARCH_FIELDS, missingEssentials, draftSearchProfile } from '../search-profile.mjs';
 
 const obj = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = (description, maxLength = 2000, extra = {}) => ({ type: 'string', description, maxLength, ...extra });
@@ -42,9 +43,53 @@ export function defineTools(registry) {
   // ——— Profil de candidature ———
   tool({ name: 'profil_lire', level: 'lecture', description: 'Lit le profil de candidature de l’étudiant (coordonnées, formation, recherche, langues, compétences, expériences) et indique s’il est complet.',
     run: ctx => ({ profil: ctx.tenant.profile(), complet: profileComplete(ctx.tenant.profile()) }) });
-  tool({ name: 'profil_modifier', level: 'ecriture', description: 'Modifie des champs du profil de candidature. Seuls les champs fournis changent.',
+  tool({ name: 'profil_modifier', level: 'ecriture', description: 'Modifie des champs du profil de candidature (ce qui est recopié dans les formulaires). Seuls les champs fournis changent. Agis de toi-même : dès que l’étudiant donne une information utile (nouveau numéro, ville, langue, expérience), mets-la à jour sans attendre qu’il le demande.',
     input: obj(Object.fromEntries(PROFILE_FIELDS.map(field => [field, ['langues', 'competences', 'experiences'].includes(field) ? { type: 'array', items: str('', 300), maxItems: 20 } : str(field, field === 'motivation_courte' ? 800 : 200)]))),
     run: (ctx, input) => { const profil = ctx.tenant.saveProfile(cleanProfile({ ...ctx.tenant.profile(), ...input })); return { profil, complet: profileComplete(profil) }; } });
+
+  // ——— Profil de recherche (« Ce que je cherche ») ———
+  const by = ctx => (ctx.origin === 'agent' ? 'agent' : ctx.origin === 'systeme' ? 'systeme' : 'etudiant');
+  const view = sp => { const current = sp.current(); return { version: current?.v || 0, modifieLe: current?.at || null, par: current?.by || null, raison: current?.reason || null, profil: sp.profile(), prompt: sp.markdown(), manque: missingEssentials(sp.profile()) }; };
+  const listSchema = description => ({ type: 'array', items: str('', 400), maxItems: 40, description });
+  const listProps = Object.fromEntries(SEARCH_FIELDS.lists.map(key => [key, listSchema(`Liste « ${key} »`)]));
+  tool({ name: 'recherche_profil_lire', level: 'lecture', description: 'Lit le profil de recherche de l’étudiant (« Ce que je cherche ») : postes, secteurs, contrats, lieux, dates, critères bloquants, signaux positifs, refus. C’est le prompt qui guide la recherche et le tri des offres. Indique aussi ce qui manque.',
+    run: ctx => view(ctx.tenant.searchProfile) });
+  tool({ name: 'recherche_profil_modifier', level: 'ecriture', description: 'Met à jour le profil de recherche. Agis de toi-même, sans attendre qu’on te le demande : dès que l’étudiant exprime une préférence, une contrainte, une envie ou un refus (même en passant, ex. « je préfère Lyon », « pas de grands groupes », « dispo en mars »), ajoute-la ici avec une raison courte. Utilise « ajouter » et « retirer » pour les listes ; une liste fournie directement remplace l’ancienne. Chaque modification crée une version que l’étudiant peut annuler.',
+    input: obj({
+      ...Object.fromEntries(SEARCH_FIELDS.texts.map(key => [key, str(`Texte « ${key} »`, key === 'qui_je_suis' ? 1500 : 300)])),
+      ...listProps,
+      ajouter: obj(listProps), retirer: obj(listProps),
+      refus_ajouter: { type: 'array', maxItems: 10, items: obj({ offre: str('Offre refusée', 200), raison: str('Raison du refus', 300) }, ['raison']) },
+      raison: str('Pourquoi ce changement (ce que l’étudiant a dit ou montré)', 300),
+    }, ['raison']),
+    run(ctx, { raison, ...change }) {
+      const sp = ctx.tenant.searchProfile;
+      const { version, changes } = sp.update(change, { by: by(ctx), reason: raison });
+      return { ...view(sp), changements: changes, nouvelleVersion: Boolean(changes.length), version: version.v };
+    } });
+  tool({ name: 'recherche_profil_rediger', level: 'ecriture', description: 'Rédige (ou réécrit entièrement) le profil de recherche à partir des CV vérifiés, du profil de candidature et de ce que l’étudiant a dit. Renvoie aussi les questions à poser pour combler ce qui manque. Les refus déjà notés sont gardés.',
+    input: obj({ consignes: str('Ce que l’étudiant a dit ou demande', 4000) }),
+    async run(ctx, { consignes }) {
+      const { tenant } = ctx;
+      if (!ctx.deps.llm?.enabled) throw new ToolError('CONFLICT', 'Rédaction indisponible (modèle non configuré).');
+      const sp = tenant.searchProfile;
+      try {
+        return await tenant.charged('profil-recherche', price(ctx, 'cv_write'), `Profil de recherche · ${stage(ctx, 'cv_write').model}`, async () => {
+          const { profile, questions } = await draftSearchProfile(ctx.deps.llm, { cvs: tenant.store.cvs(), profil: tenant.profile(), actuel: sp.markdown(), consignes });
+          const { changes } = sp.replace(profile, { by: by(ctx), reason: consignes ? `Rédigé avec : ${consignes.slice(0, 200)}` : 'Rédigé à partir des CV et du profil' });
+          return { ...view(sp), changements: changes, questions };
+        }, ctx.callId);
+      } catch (error) { credited(error); }
+    } });
+  tool({ name: 'recherche_profil_historique', level: 'lecture', description: 'Versions du profil de recherche : date, auteur (agent ou étudiant), raison et changements.',
+    run: ctx => ctx.tenant.searchProfile.history() });
+  tool({ name: 'recherche_profil_restaurer', level: 'ecriture', description: 'Revient à une version précédente du profil de recherche (crée une nouvelle version identique à l’ancienne). À utiliser si l’étudiant n’est pas d’accord avec un changement.',
+    input: obj({ version: { type: 'integer', description: 'Numéro de version' }, raison: str('Pourquoi', 300) }, ['version']),
+    run(ctx, { version, raison }) {
+      const result = ctx.tenant.searchProfile.restore(version, { by: by(ctx), reason: raison });
+      if (!result) throw new ToolError('NOT_FOUND', 'Version introuvable.');
+      return { ...view(ctx.tenant.searchProfile), changements: result.changes };
+    } });
 
   // ——— Bibliothèque de CV ———
   tool({ name: 'cv_lister', level: 'lecture', description: 'Liste les CV de la bibliothèque avec leur fiche (titre, postes visés, compétences, faits vérifiés).',
@@ -69,7 +114,7 @@ export function defineTools(registry) {
         ctx.tenant.orchestrator.notifyAll(); return cvView(cv);
       } catch (error) { credited(error); }
     } });
-  tool({ name: 'cv_modifier_fiche', level: 'ecriture', description: 'Corrige le nom ou la fiche d’un CV (titre, résumé, postes visés, compétences, faits). Les faits servent de seule source aux CV générés : ne jamais en inventer.',
+  tool({ name: 'cv_modifier_fiche', level: 'ecriture', description: 'Corrige le nom ou la fiche d’un CV (titre, résumé, postes visés, compétences, faits). Les faits servent de seule source aux CV générés : n’en invente jamais, mais quand l’étudiant raconte lui-même une expérience, un projet ou une compétence absente, ajoute-la aux faits de son CV principal de toi-même.',
     input: obj({ cvId: id('Identifiant du CV'), nom: str('Nouveau nom', 80), fiche: obj({
       titre: str('Titre', 200), resume: str('Résumé', 2000), langue: { type: 'string', enum: ['fr', 'en', 'autre'] },
       postes_vises: { type: 'array', items: str('', 200), maxItems: 60 }, competences: { type: 'array', items: str('', 200), maxItems: 60 }, faits: { type: 'array', items: str('', 600), maxItems: 100 },
@@ -114,7 +159,7 @@ export function defineTools(registry) {
       try { return await ctx.tenant.charged('lettre', units, label, () => letterService.generate({ ...input, requestId: ctx.callId }), ctx.callId, () => store.letters().find(l => ctx.callId && l.requestId === ctx.callId)); }
       catch (error) { credited(error); }
     } });
-  tool({ name: 'lettre_retour', level: 'ecriture', description: 'Enregistre un retour de l’étudiant sur une lettre ; « global » fait évoluer le prompt de lettre pour les suivantes.',
+  tool({ name: 'lettre_retour', level: 'ecriture', description: 'Enregistre un retour de l’étudiant sur une lettre ; « global » fait évoluer le prompt de lettre pour les suivantes. Dès que l’étudiant exprime un goût de style (ton, longueur, formules à éviter), enregistre-le de toi-même en retour global.',
     input: obj({ lettreId: id('Lettre'), text: str('Retour', 3000), global: bool('Retour à appliquer aux prochaines lettres') }, ['lettreId', 'text']),
     async run(ctx, { lettreId, text, global }) {
       const { letterService, store } = ctx.tenant;

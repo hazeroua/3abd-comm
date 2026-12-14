@@ -1,4 +1,4 @@
-import { renderAuth, renderAccount, renderSetup, profileFromForm } from './account.js';
+import { renderAuth, renderAccount, renderSetup, profileFromForm, renderSearchProfile } from './account.js';
 
 const appRoot = document.getElementById('app');
 // Compte connecté (adresse, accès à l'agent, étapes de démarrage) et écran d'authentification affiché.
@@ -8,6 +8,8 @@ let authScreen = null;
 let authState = { error: '', notice: '', email: '' };
 let authToken = null;
 let profileData = null;
+let searchProfile = null; let searchHistory = null; let showSearchHistory = false;
+const runTool = (name, input = {}) => api(`/api/tools/${name}`, { method: 'POST', body: { input } });
 let machine = null; // état de la machine personnelle (navigateur + agent) de l'étudiant
 let machinePoll = null;
 let view = 'new';
@@ -126,7 +128,7 @@ function render() {
   updateIdentity();
   if (view === 'new') appRoot.innerHTML = renderNew();
   else if (view === 'machine') appRoot.innerHTML = renderMachine();
-  else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData) : skeleton();
+  else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData, renderSearchProfile(searchProfile, searchHistory, showSearchHistory)) : skeleton();
   else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
   else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action', 'cv'].includes(i.status)));
   else if (view === 'cvs') appRoot.innerHTML = renderCvs();
@@ -433,6 +435,7 @@ async function go(next, id) {
     if (view === 'account' || view === 'new') {
       const [nextMe, nextProfile] = await Promise.all([api('/api/auth/me', { silent: true }), api('/api/account/profile')]);
       me = nextMe; csrf = me.csrf; profileData = nextProfile.profile;
+      if (view === 'account') { searchProfile = await runTool('recherche_profil_lire'); searchHistory = showSearchHistory ? await runTool('recherche_profil_historique') : null; }
     }
     const [nextList, nextCurrent, nextCvs, nextPhoto, nextLetters, nextCredits, nextModels] = await Promise.all([
       api('/api/applications'),
@@ -556,6 +559,13 @@ document.addEventListener('click', async event => {
     } catch { toast('Les alertes du navigateur ne sont pas disponibles ici. Le dashboard affichera les actions requises.', 'info'); }
     render(); return;
   }
+  if (action === 'sp-history') { showSearchHistory = !showSearchHistory; searchHistory = showSearchHistory ? await runTool('recherche_profil_historique') : null; return render(); }
+  if (action === 'sp-restore') {
+    const restore = busy(button, 'Retour…');
+    try { searchProfile = await runTool('recherche_profil_restaurer', { version: Number(button.dataset.version), raison: 'Choisi dans le dashboard' }); searchHistory = await runTool('recherche_profil_historique'); toast('Version restaurée.'); render(); }
+    catch (error) { restore(); fail(error); }
+    return;
+  }
   if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; toast('Lien du formulaire de test ajouté.', 'info', 2500); return; }
   if (action === 'open-machine') return openMachine(button, !machine?.google?.ready);
   if (action === 'google-connect') return openMachine(button, true);
@@ -622,7 +632,7 @@ document.addEventListener('change', event => {
 
 const SUBMIT_LABELS = {
   'signin-form': 'Connexion…', 'signup-form': 'Création du compte…', 'forgot-form': 'Envoi…', 'reset-form': 'Enregistrement…',
-  'profile-form': 'Enregistrement…', 'password-form': 'Changement…', 'delete-form': 'Suppression…', 'offer-form': 'Lancement de l’agent…', 'cv-upload-form': 'Lecture du CV par l’IA…', 'cv-elsewhere-form': 'Lecture et réévaluation…',
+  'profile-form': 'Enregistrement…', 'sp-form': 'Rédaction par l’IA…', 'password-form': 'Changement…', 'delete-form': 'Suppression…', 'offer-form': 'Lancement de l’agent…', 'cv-upload-form': 'Lecture du CV par l’IA…', 'cv-elsewhere-form': 'Lecture et réévaluation…',
   'cv-text-form': 'Mise en page…', 'photo-upload-form': 'Préparation de la photo…', 'release-form': 'L’agent reprend…', 'answer-form': 'Envoi de ta réponse…', 'type-form': 'Saisie…',
   'letter-example-form': 'Enregistrement…', 'letter-generate-form': 'Rédaction…', 'letter-feedback-form': 'Analyse du retour…', 'letter-prompt-form': 'Enregistrement…',
 };
@@ -788,6 +798,12 @@ async function handleAccountForm(form, data, restore) {
     if (form.id === 'reset-form') {
       const result = await authCall('/api/auth/reset', { token: authToken, password: data.password });
       authToken = null; history.replaceState(null, '', '/'); showAuth('login', { notice: result.message }); return true;
+    }
+    if (form.id === 'sp-form') {
+      const result = await runTool('recherche_profil_rediger', data.consignes ? { consignes: data.consignes } : {});
+      searchProfile = result; if (showSearchHistory) searchHistory = await runTool('recherche_profil_historique');
+      toast(result.questions?.length ? `Profil mis à jour. Pour l’affiner : ${result.questions.join(' ')}` : 'Profil de recherche mis à jour.', 'success');
+      restore(); render(); return true;
     }
     if (form.id === 'profile-form') {
       const result = await api('/api/account/profile', { method: 'POST', body: { profile: profileFromForm(data) } });
