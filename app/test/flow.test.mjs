@@ -187,6 +187,7 @@ test('arrêter puis reprendre l’agent', async () => {
   assert.equal(stop.status, 200);
   const paused = await waitFor(created.json.id, ['paused']);
   assert.ok(paused.events.some(e => /arrêté à ta demande/.test(e.text)));
+  assert.equal((await api(`/api/applications/${created.json.id}/stop`, {})).status, 200, 'un second arrêt reste sans effet');
   await new Promise(r => setTimeout(r, 300));
   assert.ok(gateway.stats.aborted > abortedBefore, 'la connexion vers l’agent est coupée');
   const stepsAtStop = paused.events.filter(e => e.kind === 'step').length;

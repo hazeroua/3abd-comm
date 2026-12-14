@@ -3,6 +3,21 @@
 // Le dépôt passe par 3abd, pas par le modèle : le fichier déposé est exactement celui du dossier.
 import { basename } from 'node:path';
 
+export function googleInterventionFromPage(url, text = '') {
+  if (!/^https:\/\/accounts\.google\.com\//i.test(url)) return null;
+  const body = String(text).slice(0, 3000);
+  if (/\/challenge(?:\/|\?|$)/i.test(url) || /confirmez qu.il s.agit bien de vous|vérifiez votre (?:google|téléphone)|confirm it.s you|check your (?:phone|device)/i.test(body)) {
+    const number = body.match(/(?:appuyez sur|tap|press|choisissez|select)\s+(\d{2})\b/i)?.[1];
+    return { type: 'prise_de_main', message: number
+      ? `Google attend ta confirmation sur ton téléphone : appuie sur ${number}, puis reviens ici et rends la main à l’agent.`
+      : 'Google attend une confirmation sur ton téléphone. Valide-la, puis reviens ici et rends la main à l’agent.' };
+  }
+  if (/\/signin\/oauth\//i.test(url) && /Google autorisera|Se connecter avec Google|will allow|Sign in with Google/i.test(body)) {
+    return { type: 'prise_de_main', message: 'Google demande ton accord pour connecter le portail. Lis les informations affichées, puis clique sur « Continuer » si tu es d’accord. Reviens ensuite ici et rends la main à l’agent.' };
+  }
+  return null;
+}
+
 export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/files', fetchImpl = fetch, WebSocketImpl = globalThis.WebSocket }) {
   const enabled = Boolean(filesUrl && token && cdpUrl);
 
@@ -27,13 +42,13 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
       }
     };
     return {
-      async send(method, params = {}) {
+      async send(method, params = {}, sessionId) {
         await opened;
         return new Promise((resolve, reject) => {
           const callId = ++id;
           const timer = setTimeout(() => { if (pending.delete(callId)) reject(new Error(`CDP ${method} : délai dépassé`)); }, 15000);
           pending.set(callId, { resolve, reject, timer });
-          socket.send(JSON.stringify({ id: callId, method, params }));
+          socket.send(JSON.stringify({ id: callId, method, params, ...(sessionId ? { sessionId } : {}) }));
         });
       },
       close: () => socket.close(),
@@ -55,6 +70,27 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     try {
       const { targetId } = await cdp.send('Target.createTarget', { url: 'https://accounts.google.com/ServiceLogin' });
       await cdp.send('Target.activateTarget', { targetId });
+    } finally { cdp.close(); }
+  }
+
+  // Lecture limitée aux pages de validation Google : le numéro à confirmer et le consentement
+  // sont signalés à l'étudiant. Aucun cookie, code, mot de passe ou adresse n'est renvoyé.
+  async function googleIntervention() {
+    if (!enabled) return null;
+    const cdp = await browserSession();
+    try {
+      const { targetInfos = [] } = await cdp.send('Target.getTargets');
+      for (const target of targetInfos.filter(t => t.type === 'page' && /^https:\/\/accounts\.google\.com\//i.test(t.url || ''))) {
+        if (!/\/challenge(?:\/|\?|$)|\/signin\/oauth\//i.test(target.url)) continue;
+        let sessionId;
+        try {
+          ({ sessionId } = await cdp.send('Target.attachToTarget', { targetId: target.targetId, flatten: true }));
+          const result = await cdp.send('Runtime.evaluate', { expression: 'document.body?.innerText || ""', returnByValue: true }, sessionId);
+          const action = googleInterventionFromPage(target.url, result?.result?.value || '');
+          if (action) return action;
+        } finally { if (sessionId) await cdp.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
+      }
+      return null;
     } finally { cdp.close(); }
   }
 
@@ -129,5 +165,5 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     } finally { cdp.close(); }
   }
 
-  return { enabled, upload, attach, openGoogle, checkGoogle };
+  return { enabled, upload, attach, openGoogle, checkGoogle, googleIntervention };
 }

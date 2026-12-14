@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBrowserFiles } from '../lib/browser-files.mjs';
+import { createBrowserFiles, googleInterventionFromPage } from '../lib/browser-files.mjs';
 import { fillPrompt } from '../lib/agent-contract.mjs';
 import { renderSetup } from '../public/account.js';
 
@@ -41,6 +41,21 @@ test('Google est ouvert dans le navigateur persistant de la machine', async () =
   await browser.openGoogle();
   assert.deepEqual(methods, ['Target.createTarget', 'Target.activateTarget']);
   assert.equal(requests[0].params.url, 'https://accounts.google.com/ServiceLogin');
+});
+
+test('la validation Google indique le nombre exact sans exposer le compte', () => {
+  const action = googleInterventionFromPage('https://accounts.google.com/v3/signin/challenge/dp', 'Confirmez qu’il s’agit bien de vous. Vérifiez votre Google Pixel 9a. Appuyez sur 70 sur votre téléphone. compte@exemple.fr');
+  assert.equal(action.type, 'prise_de_main');
+  assert.match(action.message, /70/);
+  assert.doesNotMatch(action.message, /compte@/);
+  assert.equal(googleInterventionFromPage('https://accounts.google.com/ServiceLogin', 'Connexion'), null);
+  assert.equal(googleInterventionFromPage('https://portail.test/challenge', 'Appuyez sur 70'), null);
+});
+
+test('l’autorisation Google du portail est une décision de l’étudiant', () => {
+  const action = googleInterventionFromPage('https://accounts.google.com/signin/oauth/id?client=hellowork', 'Google autorisera Hellowork à accéder à ces informations sur vous. Continuer');
+  assert.equal(action.type, 'prise_de_main');
+  assert.match(action.message, /clique sur « Continuer » si tu es d’accord/);
 });
 
 test('l’agent connaît l’état de préparation et garde les étapes sensibles humaines', () => {

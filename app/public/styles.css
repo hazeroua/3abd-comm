@@ -103,3 +103,5 @@ button.avatar{border:0;cursor:pointer}
 .model-spend-track{height:8px;background:#e8eee9;border-radius:20px;overflow:hidden}
 .model-spend-track span{display:block;height:100%;background:#2f7a62;border-radius:20px}
 .model-spend-row strong{text-align:right}
+.attention-banner{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 22px}
+.attention-banner strong{margin:0}.attention-banner span{flex:1;min-width:220px}.attention-banner .btn{white-space:nowrap}

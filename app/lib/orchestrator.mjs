@@ -105,9 +105,23 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   const pump = () => lane.pump();
   me.execute = ({ id, job }) => runInContext(() => execute(id, job));
   async function execute(id, job) {
-    const running = { owner: me, id, controller: new AbortController(), stoppedByUser: false, takeover: false };
+    const running = { owner: me, id, controller: new AbortController(), stoppedByUser: false, takeover: false, intervention: null };
     lane.running = running;
     const timer = setInterval(() => refreshCapture(id), captureEveryMs);
+    let checkingGoogle = false;
+    const googleTimer = setInterval(async () => {
+      if (checkingGoogle || !mine(id) || store.get(id)?.status !== 'running' || running.controller.signal.aborted || typeof browserFiles?.googleIntervention !== 'function') return;
+      checkingGoogle = true;
+      try {
+        const action = await browserFiles.googleIntervention();
+        if (action && mine(id) && store.get(id)?.status === 'running' && !running.controller.signal.aborted) {
+          running.intervention = action;
+          running.controller.abort();
+        }
+      } catch { /* le navigateur peut changer de page pendant cette lecture */ }
+      finally { checkingGoogle = false; }
+    }, 4000);
+    googleTimer.unref?.();
     try { await (credits ? credits.run(store.get(id)?.creditNavigationKey || `application:${id}`, () => job(running.controller.signal)) : job(running.controller.signal)); } catch (error) {
       const item = store.get(id);
       log(`[3abd] dossier ${id} : ${error.message}`);
@@ -117,6 +131,11 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
         settleNavigation(item, false);
         setStatus(item, 'paused');
         event(item, 'info', "Agent arrêté à ta demande. Rien n'a été envoyé. Tu peux reprendre ou recommencer.");
+      } else if (running.intervention && item && item.status !== 'sending') {
+        item.pendingCall = null;
+        item.action = running.intervention;
+        setStatus(item, 'action');
+        event(item, 'info', `Action requise : ${running.intervention.message}`);
       } else if (error.code === 'CREDIT_BUDGET' && item) {
         item.creditBudgetReached = true;
         setStatus(item, 'paused');
@@ -132,6 +151,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
       }
     } finally {
       clearInterval(timer);
+      clearInterval(googleTimer);
       await refreshCapture(id).catch(() => {});
       lane.running = null;
     }
@@ -143,6 +163,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     const item = store.get(id);
     if (!item) return { error: 'Dossier introuvable.' };
     if (item.status === 'sending') return { error: "L'envoi est en cours : il ne peut plus être arrêté sans risque." };
+    if (item.status === 'paused') return { item }; // un second clic pendant l'arrêt reste sans effet
     const waiting = queuedIndex(id);
     if (waiting >= 0) {
       lane.queue.splice(waiting, 1);
@@ -155,6 +176,12 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
       lane.running.stoppedByUser = true;
       lane.running.controller.abort();
       event(item, 'info', 'Arrêt demandé…');
+      return { item };
+    }
+    if (item.status === 'running' && !lane.running) {
+      settleNavigation(item, false);
+      setStatus(item, 'paused');
+      event(item, 'info', "Exécution de l'agent introuvable : dossier mis en pause. Rien n'a été envoyé.");
       return { item };
     }
     return { error: "L'agent ne travaille pas sur ce dossier en ce moment." };
