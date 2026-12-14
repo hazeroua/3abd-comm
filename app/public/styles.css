@@ -141,11 +141,28 @@ button.avatar{border:0;cursor:pointer}
 .advisor-buttons button.primary{background:#235a53;color:#fff}
 .advisor-buttons button:disabled{opacity:.45;cursor:default}
 .advisor-empty{margin:auto;text-align:center;font-size:12.5px;color:#4f6670;background:rgba(255,255,255,.7);border-radius:12px;padding:14px;max-width:280px;line-height:1.5}
-.advisor-typing{display:flex;gap:4px;padding:6px 18px;background:#cfdbe3}.advisor-typing[hidden]{display:none}
-.advisor-typing span{width:7px;height:7px;border-radius:50%;background:#6f8790;animation:advisorDot 1s infinite}.advisor-typing span:nth-child(2){animation-delay:.15s}.advisor-typing span:nth-child(3){animation-delay:.3s}
 @keyframes advisorDot{0%,80%,100%{opacity:.3}40%{opacity:1}}
 .advisor-input{display:flex;align-items:flex-end;gap:6px;padding:8px;background:#fff;border-top:1px solid #e3e8ec}
 .advisor-input textarea{flex:1;border:0;resize:none;font:inherit;font-size:13.5px;padding:9px 6px;max-height:120px;outline:none;background:transparent}
 .advisor-input button,.advisor-attach{border:0;background:none;font-size:20px;color:#2aa3df;cursor:pointer;padding:6px;line-height:1}
 .advisor-hint{margin:0;padding:4px 12px 8px;font-size:10px;color:#8a9a96;background:#fff;text-align:center}
 @media (max-width:760px){.advisor-fab{bottom:78px;right:16px}.advisor-panel{right:8px;left:8px;width:auto;bottom:146px;height:calc(100vh - 170px)}}
+
+.advisor-menu,.advisor-new{border:0;background:none;font-size:18px;color:#5b7480;cursor:pointer;padding:4px 6px;line-height:1}
+.advisor-new{margin-left:auto}.advisor-close{margin-left:0}
+.advisor-title{min-width:0}.advisor-title strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
+.advisor-history{position:absolute;top:61px;left:0;bottom:0;width:100%;z-index:2;background:#fff;overflow-y:auto;padding:8px}
+.advisor-history[hidden]{display:none}
+.advisor-conv{display:block;width:100%;text-align:left;border:0;background:none;border-radius:10px;padding:10px 12px;cursor:pointer;color:#1d2a2e}
+.advisor-conv:hover{background:#f1f5f7}.advisor-conv.active{background:#e6f2f9}
+.advisor-conv strong{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.advisor-conv span{font-size:11px;color:#8a9a96}
+.advisor-conv.new{color:#1d7fb0;font-weight:800;font-size:13px;border-bottom:1px solid #eef2ee;border-radius:0;margin-bottom:4px}
+.advisor-panel{position:fixed}
+.advisor-steps-toggle{align-self:flex-start;border:0;background:none;color:#4f6670;font-size:11px;font-weight:700;cursor:pointer;padding:3px 4px}
+.advisor-steps{display:flex;flex-direction:column;gap:3px;margin:2px 0 4px;padding:8px 10px;background:rgba(255,255,255,.55);border-radius:10px;border-left:3px solid #9fb6c1;font-size:11.5px;line-height:1.45;color:#38505a;max-width:100%}
+.advisor-step.thought{font-style:italic;color:#4f6670}
+.advisor-step.tool span{color:#5b7480}.advisor-step.tool em{display:block;font-style:normal;color:#6f8a7a;font-size:11px;margin-left:20px}
+.advisor-step.tool.ko em{color:#b0503c}.advisor-step.answer{color:#2f6b4c;font-weight:700}.advisor-step.muted{color:#7c8c87}
+.advisor-live{padding:6px 12px 8px;background:#cfdbe3;max-height:190px;overflow-y:auto}.advisor-live[hidden]{display:none}
+.advisor-live-head{font-size:11px;font-weight:800;color:#4f6670;display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.advisor-dots{display:inline-flex;gap:3px}.advisor-dots span{width:6px;height:6px;border-radius:50%;background:#6f8790;animation:advisorDot 1s infinite}.advisor-dots span:nth-child(2){animation-delay:.15s}.advisor-dots span:nth-child(3){animation-delay:.3s}

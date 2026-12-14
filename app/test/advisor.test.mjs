@@ -64,3 +64,23 @@ test('dossier lancé par l’agent de lui-même : jamais envoyé sans le bouton 
   assert.equal((await demo.call('/api/advisor/button', { messageId: notice.id, buttonId: validate.id })).status, 200);
   assert.ok(await wait(async () => ['sending', 'confirmed'].includes((await demo.call(`/api/applications/${id}`)).json.status)), 'envoi après le clic de l’étudiant');
 });
+
+test('étapes visibles (pensée, outils, réponse) et historique des conversations', async () => {
+  const demo = await loginDemo(app);
+  const fresh = await demo.call('/api/advisor/conversation', {});
+  assert.equal(fresh.status, 201);
+  await demo.call('/api/advisor/message', { text: 'Finalement plutôt Lyon aussi' });
+  const reply = await wait(async () => (await demo.call(`/api/advisor?conversation=${fresh.json.id}`)).json.messages.find(m => m.role === 'agent'));
+  assert.ok(reply.runId, 'la réponse est liée à ses étapes');
+  const run = (await demo.call(`/api/advisor/run/${reply.runId}`)).json;
+  assert.deepEqual(run.etapes.map(e => e.type), ['pensee', 'outil', 'reponse']);
+  assert.equal(run.etapes[1].outil, 'recherche_profil_modifier');
+  assert.equal(run.etapes[1].ok, true);
+  const state = (await demo.call('/api/advisor')).json;
+  assert.equal(state.conversation, fresh.json.id);
+  assert.ok(state.conversations.length >= 2, 'les anciennes conversations restent');
+  assert.equal(state.conversations[0].titre, 'Finalement plutôt Lyon aussi');
+  const old = state.conversations.at(-1);
+  assert.equal((await demo.call('/api/advisor/conversation', { id: old.id })).status, 200);
+  assert.ok((await demo.call('/api/advisor')).json.messages.some(m => /préfère travailler à Lyon/.test(m.text)), 'retour à une ancienne conversation');
+});

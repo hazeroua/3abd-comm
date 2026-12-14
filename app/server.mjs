@@ -183,9 +183,24 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
   // ——— Conversation avec l'agent (simulation du canal Telegram) ———
   if (path === '/api/advisor' && request.method === 'GET') {
     const state = advisor.state(tenant);
+    const conversation = url.searchParams.get('conversation') || advisor.current(tenant);
+    const all = state.messages.filter(m => m.conversationId === conversation);
     const after = url.searchParams.get('after');
-    const index = after ? state.messages.findIndex(m => m.id === after) : -1;
-    return send(response, 200, { messages: (index >= 0 ? state.messages.slice(index + 1) : state.messages.slice(-80)), paused: Boolean(state.paused), running: advisor.isRunning(user.id), enabled: advisor.enabled });
+    const index = after ? all.findIndex(m => m.id === after) : -1;
+    const run = advisor.liveRun(user.id);
+    return send(response, 200, { conversation, current: advisor.current(tenant), messages: (index >= 0 ? all.slice(index + 1) : all.slice(-80)), paused: Boolean(state.paused), running: advisor.isRunning(user.id), enabled: advisor.enabled,
+      live: run && run.conversationId === conversation ? { id: run.id, etapes: run.etapes } : null,
+      conversations: advisor.conversations(tenant).map(c => ({ ...c, messages: state.messages.filter(m => m.conversationId === c.id).length })) });
+  }
+  const runMatch = path.match(/^\/api\/advisor\/run\/([\w-]+)$/);
+  if (runMatch && request.method === 'GET') {
+    const run = advisor.run(tenant, runMatch[1]) || (advisor.liveRun(user.id)?.id === runMatch[1] ? advisor.liveRun(user.id) : null);
+    return run ? send(response, 200, run) : send(response, 404, { error: 'Étapes introuvables.' });
+  }
+  if (path === '/api/advisor/conversation' && request.method === 'POST') {
+    const body = await readJson(request, 1000);
+    if (body.id) { const conv = advisor.openConversation(tenant, String(body.id)); return conv ? send(response, 200, conv) : send(response, 404, { error: 'Conversation introuvable.' }); }
+    return send(response, 201, advisor.newConversation(tenant));
   }
   if (path === '/api/advisor/message' && request.method === 'POST') {
     const body = await readJson(request, 10_000);
