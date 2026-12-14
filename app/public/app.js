@@ -545,7 +545,7 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const action = button.dataset.action;
   if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; toast('Lien du formulaire de test ajouté.', 'info', 2500); return; }
-  if (action === 'open-machine') return openMachine(button);
+  if (action === 'open-machine') return openMachine(button, !machine?.google?.ready);
   if (action === 'google-connect') return openMachine(button, true);
   if (action === 'google-check') {
     const restore = busy(button, 'Vérification…');
