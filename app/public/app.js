@@ -418,7 +418,7 @@ function renderApplication(item) {
   ${item.status === 'confirmed' ? `<p class="lead">${safe(res.confirmation)}</p>${res.reference ? `<div class="metric-row"><div class="metric"><strong>${safe(res.reference)}</strong><span>Référence</span></div></div>` : ''}` : ''}
   ${item.status === 'uncertain' ? `<div class="alert"><strong>Que faire ?</strong>Vérifie ta boîte mail et ton compte sur le portail avant toute nouvelle action. 3abd ne renverra jamais automatiquement.${res.note ? '<br>' + safe(res.note) : ''}</div>` : ''}
   ${item.status === 'failed' ? `<p class="lead">${safe(res.raison)}</p>` : ''}
-  <div class="button-row">${['interrupted', 'failed'].includes(item.status) && !item.submitAttempted ? `<button class="btn btn-primary" data-action="relaunch">Relancer l’agent · ${credits?.prices.navigation || 190} crédits</button>` : ''}<button class="btn btn-outline" data-nav="new">Nouvelle candidature</button></div>${proofs(item)}</section>
+  <div class="button-row">${item.status === 'interrupted' && !item.submitAttempted ? '<button class="btn btn-primary" data-action="take">🖐 Prendre la main sur la page ouverte</button>' : ''}${['interrupted', 'failed'].includes(item.status) && !item.submitAttempted ? `<button class="btn btn-outline" data-action="relaunch">Relancer l’agent · ${credits?.prices.navigation || 190} crédits</button>` : ''}<button class="btn btn-outline" data-nav="new">Nouvelle candidature</button></div>${proofs(item)}</section>
   <section class="card card-pad"><h2 class="section-title">Journal</h2>${timeline(item)}</section></div>`;
 }
 
