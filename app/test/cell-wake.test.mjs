@@ -28,3 +28,24 @@ test('réveille un agent arrêté malgré un déploiement Railway SUCCESS', asyn
     assert.equal(cells.isAwake(user.id), true);
   } finally { server.close(); }
 });
+
+test('au redémarrage, une machine active repart avec une activité récente', async () => {
+  const server = http.createServer((_req, res) => { res.writeHead(200); res.end('ok'); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const host = `127.0.0.1:${server.address().port}`;
+    const user = { id: 'student-1' };
+    const cell = { userId: user.id, status: 'stopped', name: 'cell-student', createdAt: '2026-01-01T00:00:00Z', lastUsedAt: '2026-01-01T00:00:00Z',
+      agentHost: 'agent.test', browserHost: 'browser.test', gatewayToken: 'token', filesToken: 'token' };
+    const db = { listCells: async () => [cell], getCell: async () => cell, saveCell: async (_id, next) => Object.assign(cell, next) };
+    const cells = createCells({ db, railway: { enabled: true }, sealer: { open: x => x },
+      env: { CELL_DEV_HOSTS: `files=${host}` },
+      makeGateway: () => ({ health: async () => ({ ok: true }) }),
+      makeBrowserFiles: () => ({}), log: () => {} });
+    const before = Date.now();
+    await cells.recover();
+    assert.equal(cell.status, 'ready');
+    assert.equal(cells.isAwake(user.id), true);
+    assert.ok((await cells.runtime(user)).lastUsed >= before);
+  } finally { server.close(); }
+});

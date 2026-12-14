@@ -274,6 +274,12 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
         const rt = runtimeFromCell(cell);
         runtimes.set(cell.userId, rt);
         rt.awake = await healthy(rt);
+        if (rt.awake) {
+          // Une machine retrouvée active au redémarrage ne doit pas être coupée une minute
+          // plus tard à cause d'un lastUsedAt ancien enregistré avant l'arrêt du dashboard.
+          rt.lastUsed = Date.now();
+          if (cell.status !== 'ready') { cell.status = 'ready'; await save(cell.userId, cell); }
+        }
       }
     },
   };
