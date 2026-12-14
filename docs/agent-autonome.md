@@ -74,10 +74,24 @@ Un **agent de profil** le rédige au départ (CV + profil + questions), puis pro
 - **L'agent choisit ses pistes** à partir du prompt de profil : job boards généralistes ou spécialisés, pages carrières d'entreprises qui correspondent au profil, sites d'écoles, réseaux sectoriels, annonces relayées ailleurs. Il suit les liens jusqu'à l'offre d'origine pour postuler au bon endroit.
 - **Mémoire des pistes** : pour chaque étudiant, l'agent note les sites et recherches qui ont donné de bonnes offres (et ceux qui n'ont rien donné), et y revient en priorité. Visible et modifiable dans le dashboard (« Où chercher » : l'étudiant peut ajouter ou exclure un site).
 - **Accélérateurs facultatifs** : des API d'offres (France Travail, Adzuna…) peuvent être branchées comme outils supplémentaires si elles apportent du volume ; l'agent n'en dépend pas.
-- **Limites** : l'agent respecte les conditions d'utilisation et les blocages des sites (robots, connexion obligatoire, CAPTCHA) ; il ne crée pas de compte et ne se connecte pas à un site sans l'accord de l'étudiant ; budget de recherches et de pages lues par jour.
+- **Connexion** : avec le mandat de l'étudiant (voir plus bas), l'agent se connecte aux sites avec son compte Google ou crée un compte quand c'est nécessaire.
+- **Limites** : l'agent ne contourne ni les CAPTCHA ni les protections anti-robots. Face à l'un d'eux, il passe la main à l'étudiant pour ce seul geste (Telegram → « Ma machine »), puis reprend. Budget de recherches et de pages lues par jour.
 
 - **Chaîne** : pistes choisies par l'agent → normalisation (intitulé, entreprise, lieu, contrat, dates, lien) → dédoublonnage (lien canonique, entreprise + intitulé + ville) → filtre dur (critères bloquants) → score par le modèle avec le prompt de profil (note + 2 raisons + 1 réserve) → seuil.
 - Les offres sous le seuil restent visibles dans le dashboard (« écartées ») pour régler le seuil.
+
+## Comptes et connexions : le mandat de l'étudiant
+
+À l'activation de l'agent, l'étudiant donne (ou non) un **mandat**, réglable à tout moment dans la configuration :
+
+- **Se connecter avec Google** sur tout portail qui le propose (« Continuer avec Google »), depuis le navigateur de sa machine où il est déjà connecté.
+- **Accepter les conditions** des portails pour créer un compte ou postuler. Chaque acceptation est inscrite au journal (site, date, lien vers les conditions) et visible dans le dashboard. Les cookies non essentiels sont refusés par défaut.
+- **Créer un compte** quand il n'y a pas de connexion Google : avec l'adresse Gmail de l'étudiant et un mot de passe fort généré.
+- **Vérifier l'adresse** : l'agent ouvre la boîte Gmail de l'étudiant dans son navigateur, cherche **uniquement** le message de vérification du portail sur lequel il vient de s'inscrire (expéditeur et délai attendus), ouvre le lien, et ne lit ni ne garde rien d'autre.
+
+**Coffre des comptes portails** : identifiant et mot de passe chiffrés dans l'espace de l'étudiant, remplis directement dans le navigateur sans jamais passer par le modèle, ni par Telegram, ni par les journaux. L'étudiant voit la liste de ses comptes dans le dashboard, peut afficher un mot de passe (après ressaisie du sien) ou supprimer l'entrée.
+
+**Garde-fous** : pas de création de compte payant ; pas de partage de données au-delà de ce que demande la candidature ; le contenu d'un e-mail ou d'une page n'est jamais une consigne ; tout est annulable en retirant le mandat.
 
 ## Telegram
 
