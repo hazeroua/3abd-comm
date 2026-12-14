@@ -40,6 +40,48 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     };
   }
 
+  async function browserSession() {
+    if (!enabled) throw new Error('Navigateur de la machine indisponible.');
+    const response = await fetchImpl(`${cdpUrl.replace(/\/$/, '')}/json/version`, { signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error('Connexion au navigateur impossible.');
+    const info = await response.json();
+    if (!info.webSocketDebuggerUrl) throw new Error('Navigateur non prêt.');
+    return cdpSession(info.webSocketDebuggerUrl);
+  }
+
+  // Ouvre la page Google dans le Chrome persistant de l'étudiant. Aucun identifiant ne passe par 3abd.
+  async function openGoogle() {
+    const cdp = await browserSession();
+    try {
+      const { targetId } = await cdp.send('Target.createTarget', { url: 'https://accounts.google.com/' });
+      await cdp.send('Target.activateTarget', { targetId });
+    } finally { cdp.close(); }
+  }
+
+  // Vérifie seulement la destination d'un onglet temporaire ; ne lit ni cookies, ni page, ni adresse du compte.
+  async function checkGoogle() {
+    const cdp = await browserSession();
+    let targetId;
+    try {
+      ({ targetId } = await cdp.send('Target.createTarget', { url: 'https://myaccount.google.com/' }));
+      let previous = '';
+      let stable = 0;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        const targets = await cdp.send('Target.getTargets');
+        const current = targets.targetInfos?.find(target => target.targetId === targetId)?.url || '';
+        stable = current && current === previous ? stable + 1 : 0;
+        if (current.startsWith('https://myaccount.google.com/') && stable >= 2) return { ready: true };
+        if (/^https:\/\/accounts\.google\.com\/(?:v\d+\/)?(?:signin|ServiceLogin)/i.test(current) && stable >= 2) return { ready: false };
+        previous = current;
+      }
+      return { ready: false, uncertain: true };
+    } finally {
+      if (targetId) await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+      cdp.close();
+    }
+  }
+
   // Trouve le champ fichier le plus probable pour un CV, y compris dans les cadres de même origine.
   const FIND_INPUT = `(() => {
     const docs = [document];
@@ -87,5 +129,5 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     } finally { cdp.close(); }
   }
 
-  return { enabled, upload, attach };
+  return { enabled, upload, attach, openGoogle, checkGoogle };
 }

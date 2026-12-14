@@ -181,6 +181,7 @@ export function createAdmin({ db, accounts, tenants, cells, mailer, env, welcome
         if (user.isDemo) return [409, { error: 'La machine de démonstration est la machine d’origine : elle ne se supprime pas ici.' }];
         await db.updateUser(userId, { agentEnabled: false });
         await cells.destroy(userId);
+        tenants.open(userId).saveGoogleSession({ ready: false });
         await audit(admin, 'cell_delete', { targetUserId: userId, reason });
         return [200, { ok: true }];
       case 'suspend': case 'reactivate':

@@ -154,25 +154,27 @@ function updateIdentity() {
 // ——— Ma machine : le navigateur personnel de l'étudiant (connexion Google, portails) ———
 function renderMachine() {
   const m = machine;
-  const intro = `${heading('MA MACHINE', 'Ton navigateur, à toi seul.', 'L’agent travaille sur une machine qui t’est réservée. Son navigateur garde tes connexions (Google, portails de candidature) d’une fois sur l’autre. Aucun autre étudiant n’y a accès, et l’équipe 3abd ne voit pas son écran.')}`;
+  const intro = `${heading('MA MACHINE', 'Ton navigateur, à toi seul.', 'L’agent travaille sur une machine qui t’est réservée. Son navigateur garde tes connexions pour les candidatures suivantes. Aucun autre étudiant n’y a accès.')}`;
   if (!m) return intro + skeleton();
   if (!me?.user.agentEnabled || m.status === 'none') return `${intro}<section class="card card-pad"><div class="alert alert-info"><strong>Pas encore de machine</strong>Ta machine est créée quand l’agent s’ouvre pour ton compte. Prépare ton profil, tes CV et tes lettres en attendant.</div></section>`;
   if (['creating', 'starting'].includes(m.status)) return `${intro}<section class="card card-pad"><h2 class="section-title"><span class="spinner"></span> Ta machine se prépare</h2><p class="muted">La première installation prend 5 à 10 minutes. Cette page se met à jour toute seule.</p></section>`;
   if (m.status === 'error') return `${intro}<section class="card card-pad"><div class="alert alert-error"><strong>La préparation de ta machine a échoué</strong>L’équipe 3abd la relance depuis son cockpit. Tes données ne sont pas touchées.</div></section>`;
   const awake = m.awake || m.shared;
+  const google = m.google || { ready: false };
   return `${intro}<div class="grid-2"><section class="card card-pad"><h2 class="section-title">${awake ? '● Allumée' : '○ En veille'}</h2>
     <p class="muted">${awake ? 'Ta machine est prête.' : 'Elle s’éteint après 30 minutes sans activité pour ne rien coûter. Elle redémarre en une à deux minutes.'}</p>
     <div class="button-row"><button class="btn btn-primary" data-action="open-machine">${awake ? 'Ouvrir mon navigateur' : 'Démarrer et ouvrir mon navigateur'}</button></div></section>
-    <aside class="card side-card"><h3>Te connecter à Google</h3><div class="mini-step"><span class="step-number">1</span><span>Ouvre ton navigateur, puis va sur accounts.google.com.</span></div><div class="mini-step"><span class="step-number">2</span><span>Connecte-toi comme d’habitude. Ce que tu tapes va directement au navigateur, jamais à l’IA.</span></div><div class="mini-step"><span class="step-number">3</span><span>Ferme la fenêtre : la connexion reste enregistrée sur ta machine pour les candidatures suivantes.</span></div><p class="footnote">Évite de lancer une candidature pendant que tu utilises ton navigateur : l’agent et toi partageriez le même écran.</p></aside></div>
-    <div class="vnc-modal" id="machine-modal" role="dialog" aria-modal="true" aria-label="Mon navigateur" hidden><div class="vnc-modal-bar"><div><strong>Mon navigateur</strong><span class="muted tiny"> · souris, molette et clavier comme sur ton ordinateur</span></div><button class="btn btn-primary" type="button" data-action="close-machine">Fermer</button></div><div id="machine-frame-slot"></div></div>`;
+    <aside class="card side-card"><h3>Google pour les candidatures</h3><span class="pill ${google.ready ? 'pill-confirm' : 'pill-action'}">${google.ready ? 'Session vérifiée' : google.uncertain ? 'À vérifier' : 'À connecter'}</span>${google.checkedAt ? `<p class="muted tiny">Dernière vérification : ${new Date(google.checkedAt).toLocaleString('fr-FR')}</p>` : ''}<p class="muted tiny">${google.ready ? 'L’agent pourra utiliser « Continuer avec Google » sur les sites compatibles.' : 'Connecte-toi une fois dans ce navigateur pour utiliser « Continuer avec Google » sur les sites compatibles.'}</p><div class="mini-step"><span class="step-number">1</span><span>Ouvre Google dans ta machine et connecte-toi toi-même.</span></div><div class="mini-step"><span class="step-number">2</span><span>Valide ici la vérification. Saisis ton mot de passe et tes codes dans la fenêtre de la VM, jamais dans le chat de l’agent.</span></div><div class="mini-step"><span class="step-number">3</span><span>L’agent réutilise cette session tant qu’elle reste valable.</span></div><div class="button-row"><button class="btn btn-secondary" type="button" data-action="google-connect">${google.ready ? 'Gérer ma connexion Google' : 'Connecter Google'}</button><button class="btn btn-outline" type="button" data-action="google-check" ${awake ? '' : 'disabled'}>Vérifier la session</button></div><p class="footnote">Google ou un portail peut demander une nouvelle vérification plus tard. Dans ce cas, l’agent te rend la main. Un compte Google dédié aux candidatures est conseillé.</p></aside></div>
+    <div class="vnc-modal" id="machine-modal" role="dialog" aria-modal="true" aria-label="Mon navigateur" hidden><div class="vnc-modal-bar"><div><strong>Mon navigateur</strong><span class="muted tiny"> · saisis toi-même ton mot de passe et les éventuels codes Google</span></div><div class="button-row"><button class="btn btn-secondary" type="button" data-action="google-check">J’ai terminé · Vérifier</button><button class="btn btn-primary" type="button" data-action="close-machine">Fermer</button></div></div><div id="machine-frame-slot"></div></div>`;
 }
-async function openMachine(button) {
+async function openMachine(button, google = false) {
   const restore = busy(button, machine?.awake || machine?.shared ? 'Ouverture…' : 'Démarrage de ta machine…');
   try {
     machine = await api('/api/machine/wake', { method: 'POST' });
     const end = Date.now() + 7 * 60_000;
     while (!(machine.awake || machine.shared) && Date.now() < end) { await new Promise(r => setTimeout(r, 4000)); machine = await api('/api/machine', { silent: true }); }
     if (!(machine.awake || machine.shared)) throw new Error('Ta machine met trop de temps à démarrer. Réessaie dans quelques minutes.');
+    if (google) await api('/api/machine/google/open', { method: 'POST' });
     restore(); render();
     document.getElementById('machine-frame-slot').innerHTML = `<iframe class="vnc-frame-full" title="Mon navigateur" src="${vncSrc(false)}" allow="clipboard-read; clipboard-write"></iframe>`;
     document.getElementById('machine-modal').hidden = false;
@@ -544,6 +546,20 @@ document.addEventListener('click', async event => {
   const action = button.dataset.action;
   if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; toast('Lien du formulaire de test ajouté.', 'info', 2500); return; }
   if (action === 'open-machine') return openMachine(button);
+  if (action === 'google-connect') return openMachine(button, true);
+  if (action === 'google-check') {
+    const restore = busy(button, 'Vérification…');
+    const slot = document.getElementById('machine-frame-slot'); if (slot) slot.innerHTML = '';
+    const modal = document.getElementById('machine-modal'); if (modal) modal.hidden = true;
+    try {
+      const state = await api('/api/machine/google/check', { method: 'POST', timeout: 30000 });
+      machine = await api('/api/machine');
+      me = await api('/api/auth/me'); csrf = me.csrf;
+      toast(state.ready ? 'Connexion Google vérifiée sur ta machine.' : state.uncertain ? 'Vérification non concluante. Réessaie dans quelques instants.' : 'Google ne semble pas encore connecté dans ta machine.', state.ready ? 'success' : 'info');
+      render();
+    } catch (error) { restore(); fail(error); }
+    return;
+  }
   if (action === 'close-machine') { document.getElementById('machine-frame-slot').innerHTML = ''; document.getElementById('machine-modal').hidden = true; return; }
   if (action === 'hide-modal') { const m = document.getElementById('vnc-modal'); if (m) m.hidden = true; return; }
   if (action === 'open-modal') { const m = document.getElementById('vnc-modal'); if (m) m.hidden = false; return; }

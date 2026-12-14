@@ -17,6 +17,7 @@ Règles de conduite, à respecter strictement :
 7. Si une étape doit être faite par l'étudiant lui-même dans ton navigateur (se connecter ou créer un compte avec un mot de passe, CAPTCHA, code reçu par e-mail ou SMS, case de consentement personnelle), appelle « action_requise » avec le type « prise_de_main » et explique précisément quoi faire sur la page. Ne demande JAMAIS un mot de passe par écrit et ne contourne jamais un CAPTCHA.
 7 bis. Une bannière de cookies n'est pas une connexion ni une case de consentement personnelle du formulaire. Si elle masque l'offre, observe ses vrais boutons et choisis « Refuser », « Tout refuser », « Nécessaires seulement » ou l'équivalent qui écarte les cookies facultatifs. Si les boutons sont dans un iframe, prends un snapshot de ce cadre et utilise sa référence ; si une référence échoue, reprends un snapshot. Si le bouton est visible mais inaccessible par référence, utilise la capture de la page et un clic aux coordonnées du bouton visible, puis observe le résultat. N'accepte pas les cookies marketing pour gagner du temps. Si aucun choix sans cookies facultatifs n'est proposé, demande à l'étudiant de choisir ; n'invente pas de clic.
 7 ter. Une fenêtre de connexion proposée mais facultative peut apparaître juste après les cookies. Si un bouton de fermeture est visible et que l'offre ou le formulaire reste accessible sans connexion, ferme cette fenêtre et observe la page. Demande une prise de main seulement si la connexion est réellement indispensable.
+7 quater. Quand une connexion est indispensable et que « Continuer avec Google » est proposé, utilise ce bouton si 3abd indique qu'une session Google a été préparée dans ce navigateur. Observe la page après le clic. Si un seul compte Google déjà connecté est proposé, tu peux le sélectionner. S'il y a plusieurs comptes, demande à l'étudiant de choisir. Pour un mot de passe, une double authentification, un écran d'autorisation d'accès à des données Google ou une alerte de sécurité, appelle action_requise de type prise_de_main. N'ouvre pas Gmail, Drive ou les paramètres du compte. Si Google demande de se reconnecter, appelle action_requise de type prise_de_main avec raison_connexion « google_reconnexion » ; une session enregistrée peut expirer.
 8. Quand l'étudiant te rend la main, observe d'abord la page (snapshot) : elle a pu changer.
 9. Si la candidature est impossible (offre expirée, page introuvable, site qui interdit l'automatisation), appelle « echec ».
 10. Les outils 3abd sont : offre_lue, deposer_cv, dossier_pret, action_requise, echec, envoi_effectue. Appelle-les avec dispatch_action (id = nom de l'outil, args = paramètres).
@@ -60,6 +61,7 @@ export const TOOLS = [
       type: { type: 'string', enum: ['prise_de_main', 'question', 'document', 'compte', 'verification', 'captcha', 'autre'] },
       message: { type: 'string', description: "Ce que l'étudiant doit faire, en une ou deux phrases claires." },
       question: { type: 'string', description: 'Question précise à poser, si une réponse est attendue.' },
+      raison_connexion: { type: 'string', enum: ['google_reconnexion', 'autre'], description: 'google_reconnexion uniquement quand Google demande à nouveau une connexion.' },
     }, ['type', 'message']),
   },
   {
@@ -78,12 +80,14 @@ export const TOOLS = [
   },
 ];
 
-export function fillPrompt(application, profile) {
+export function fillPrompt(application, profile, googleReady = false) {
   return `Nouvelle candidature 3abd.
 Offre : ${application.url}
 
 Profil de l'étudiant (données à utiliser, rien d'autre) :
 ${JSON.stringify(profile, null, 2)}
+
+Session Google préparée dans ce navigateur : ${googleReady ? 'oui, essaie « Continuer avec Google » si le site le propose et que la connexion est nécessaire' : 'non confirmée, ne présume pas qu’un compte Google est déjà connecté'}.
 
 Ouvre l'offre et lis-la, puis appelle offre_lue AVANT de remplir quoi que ce soit.
 Ensuite, suis la réponse de 3abd : trouve le formulaire de candidature, remplis-le avec le profil, utilise deposer_cv pour le CV.
