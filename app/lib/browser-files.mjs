@@ -111,6 +111,15 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     }
     return null;
   }
+  // Empreinte des onglets ouverts (adresse et titre, sans lire le contenu) : sert à voir qu'une page a changé.
+  async function pagesSignature() {
+    if (!enabled) return null;
+    const cdp = await browserSession();
+    try {
+      const { targetInfos = [] } = await cdp.send('Target.getTargets');
+      return targetInfos.filter(t => t.type === 'page' && !/^(?:devtools|chrome|about):/i.test(t.url || '')).map(t => `${t.url}\u0000${t.title || ''}`).sort().join('\n');
+    } finally { cdp.close(); }
+  }
   async function basicGoogleConsent() { return (await readGooglePages()).some(page => isBasicGoogleConsent(page.url, page.text)); }
 
   // Vérifie seulement la destination d'un onglet temporaire ; ne lit ni cookies, ni page, ni adresse du compte.
@@ -184,5 +193,5 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     } finally { cdp.close(); }
   }
 
-  return { enabled, upload, attach, openGoogle, checkGoogle, googleIntervention, basicGoogleConsent };
+  return { enabled, upload, attach, openGoogle, checkGoogle, googleIntervention, basicGoogleConsent, pagesSignature };
 }
