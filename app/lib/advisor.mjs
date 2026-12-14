@@ -193,8 +193,9 @@ ${tenant.searchProfile.markdown()}`;
       else if (item.status === 'failed') post(tenant, { role: 'systeme', forAgent: true, text: `Candidature impossible pour « ${name} » : ${item.result?.raison || item.result?.note || 'voir le dossier'}.`, buttons: [open] });
       else if (item.status === 'action' && item.action && ['captcha', 'prise_de_main', 'verification', 'compte'].includes(item.action.type)) {
         post(tenant, { role: 'systeme', forAgent: true, text: `« ${name} » : ${item.action.message || 'une étape demande ton intervention'}. Fais-la dans ton navigateur : je reprends seul dès que la page change.`, buttons: [{ id: randomUUID(), label: 'Ouvrir Ma machine', kind: 'nav', nav: 'machine' }, open] });
-      } else if (item.status === 'action' || item.status === 'cv') {
+      } else if ((item.status === 'action' || item.status === 'cv') && state.messages.some(m => m.role === 'etudiant')) {
         // Question du formulaire ou CV à revoir : l'agent essaie de résoudre lui-même, sinon il demande.
+        // Seulement pour un étudiant qui utilise l'agent (au moins un message), pour ne rien facturer à son insu.
         trigger(tenant, userId, 'evenement', `Le dossier ${id} (« ${name} ») est en état « ${item.status} »${item.action ? ` : ${item.action.message || ''} ${item.action.question || ''}` : ''}${item.cv?.verdict ? ` · verdict CV : ${JSON.stringify(item.cv.verdict)}` : ''}.
 Si tu peux répondre avec ce que tu sais vraiment (profil, CV, ce qu'il t'a dit), fais-le avec les outils (dossier_repondre, dossier_decision_cv). Sinon, pose-lui la question en une phrase avec message_envoyer. Ta réponse finale n'est pas montrée.`);
       }
