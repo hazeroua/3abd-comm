@@ -41,10 +41,10 @@ test('lancer une offre autorise un seul envoi automatique, sans validation final
   } finally { app.child.kill(); gateway.server.close(); }
 });
 
-test('un dossier récemment prêt reprend son envoi après la mise à jour', async () => {
+test('un dossier prêt depuis quelques heures reprend son envoi après la mise à jour', async () => {
   const dir = mkdtempSync(join(tmpdir(), '3abd-auto-submit-'));
   const store = createStore(dir);
-  const item = { id: 'existing-review', url: 'https://portail.test/offre', status: 'review', updatedAt: new Date().toISOString(),
+  const item = { id: 'existing-review', url: 'https://portail.test/offre', status: 'review', updatedAt: new Date(Date.now() - 4 * 60 * 60_000).toISOString(),
     events: [], captures: [], submitAttempted: false, reportHash: 'empreinte-test', report: { bouton_envoi: 'Postuler' },
     pendingCall: { name: 'dossier_pret', callId: 'call-old' } };
   store.add(item);

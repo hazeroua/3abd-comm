@@ -738,7 +738,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     for (const item of store.all()) {
       if (item.status !== 'review' || item.submitAttempted || !item.reportHash || !item.pendingCall?.callId) continue;
       const updated = Date.parse(item.updatedAt || '');
-      if (!Number.isFinite(updated) || Date.now() - updated > 60 * 60_000) continue;
+      if (!Number.isFinite(updated) || Date.now() - updated > 24 * 60 * 60_000) continue;
       item.autoSubmit = true;
       if (queueSubmission(item, 'lancement')) count++;
     }
