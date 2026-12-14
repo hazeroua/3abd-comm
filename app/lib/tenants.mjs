@@ -102,8 +102,13 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
       store, gateway, profile: readProfile, googleSession: tenant.googleSession, saveGoogleSession: tenant.saveGoogleSession, cvService, browserFiles, photoService: tenant.photoService, credits, modelSettings: tenant.modelSettings,
       autoSubmit, captureEveryMs, resizeOnControl, lane: tenant.lane, log,
       // Avant chaque travail de l'agent : on réveille la machine de l'étudiant si elle dort.
-      runInContext: work => tenantContext.run(tenant, async () => {
-        if (cells && tenant.rt && !tenant.rt.legacy) { try { await cells.wake(userId); } catch (error) { log(`[3abd] réveil de la machine impossible : ${error.message}`); } }
+      runInContext: (work, run = {}) => tenantContext.run(tenant, async () => {
+        if (cells && tenant.rt && !tenant.rt.legacy) {
+          const asleep = !cells.isAwake(userId);
+          if (asleep) run.waking?.(true);
+          try { await cells.wake(userId); if (asleep) run.waking?.(false); }
+          catch (error) { log(`[3abd] réveil de la machine impossible : ${error.message}`); if (asleep) run.waking?.(false, error.message); }
+        }
         cells?.touch(userId);
         return work();
       }),

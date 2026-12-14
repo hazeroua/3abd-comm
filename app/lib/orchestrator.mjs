@@ -104,7 +104,15 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   const inControl = () => store.all().find(item => item.status === 'control') || null;
   me.hasControl = () => Boolean(inControl());
   const pump = () => lane.pump();
-  me.execute = ({ id, job }) => runInContext(() => execute(id, job));
+  // Le réveil de la machine est visible dans le dossier : sinon l'étudiant croit à une panne.
+  function machineWaking(id, on, failed = null) {
+    const item = store.get(id); if (!item) return;
+    if (on) { item.machineReveil = now(); event(item, 'info', 'Ta machine se réveille (une à deux minutes). L’agent commence juste après.'); return; }
+    if (!item.machineReveil) return;
+    delete item.machineReveil;
+    event(item, failed ? 'error' : 'info', failed ? `Ta machine n’a pas pu se réveiller : ${failed}` : 'Machine prête. L’agent démarre.');
+  }
+  me.execute = ({ id, job }) => runInContext(() => execute(id, job), { id, waking: (on, failed) => machineWaking(id, on, failed) });
   async function execute(id, job) {
     const running = { owner: me, id, controller: new AbortController(), stoppedByUser: false, takeover: false, intervention: null };
     lane.running = running;

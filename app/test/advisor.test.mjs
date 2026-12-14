@@ -63,6 +63,9 @@ test('dossier lancé par l’agent de lui-même : jamais envoyé sans le bouton 
   const validate = notice.buttons.find(b => b.kind === 'valider');
   assert.equal((await demo.call('/api/advisor/button', { messageId: notice.id, buttonId: validate.id })).status, 200);
   assert.ok(await wait(async () => ['sending', 'confirmed'].includes((await demo.call(`/api/applications/${id}`)).json.status)), 'envoi après le clic de l’étudiant');
+  const closed = await wait(async () => (await demo.call('/api/advisor')).json.messages.find(m => m.id === notice.id && m.done));
+  assert.ok(closed, 'la demande réglée est fermée dans la conversation');
+  assert.ok(closed.buttons.every(b => b.kind === 'nav' || b.used), 'plus de bouton d’action ouvert');
 });
 
 test('étapes visibles (pensée, outils, réponse) et historique des conversations', async () => {

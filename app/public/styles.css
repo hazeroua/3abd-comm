@@ -166,3 +166,10 @@ button.avatar{border:0;cursor:pointer}
 .advisor-live{padding:6px 12px 8px;background:#cfdbe3;max-height:190px;overflow-y:auto}.advisor-live[hidden]{display:none}
 .advisor-live-head{font-size:11px;font-weight:800;color:#4f6670;display:flex;align-items:center;gap:6px;margin-bottom:4px}
 .advisor-dots{display:inline-flex;gap:3px}.advisor-dots span{width:6px;height:6px;border-radius:50%;background:#6f8790;animation:advisorDot 1s infinite}.advisor-dots span:nth-child(2){animation-delay:.15s}.advisor-dots span:nth-child(3){animation-delay:.3s}
+
+/* Réveil de la machine : à la place de l'écran en direct */
+.machine-waking{min-height:340px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:30px;text-align:center;background:#eef3f1;color:#3d5a55}
+.machine-waking strong{font-size:19px;color:#17323a}
+.machine-waking span:last-child{max-width:420px;font-size:14px;line-height:1.5}
+.spinner.big{width:34px;height:34px;border-width:3px}
+.advisor-done{margin:4px 0 0 4px;font-size:12px;font-weight:700;color:#2f7d55}
