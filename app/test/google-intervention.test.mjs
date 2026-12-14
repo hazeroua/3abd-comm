@@ -28,3 +28,26 @@ test('un écran Google sensible interrompt le tour et demande une prise de main'
     assert.equal(aborted, true);
   } finally { orchestrator.dispose(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('un dossier déjà bloqué sur une autorisation basique reprend sans clic humain', async () => {
+  const dir = mkdtempSync(join(tmpdir(), '3abd-google-resume-'));
+  const store = createStore(dir);
+  const item = { id: 'google-application', url: 'https://www.hellowork.com/offre', status: 'action', events: [], captures: [],
+    action: { type: 'prise_de_main', message: 'Google demande ton accord pour connecter le portail. Lis les informations affichées.' },
+    pendingCall: null, submitAttempted: false, updatedAt: new Date().toISOString() };
+  store.add(item);
+  const inputs = [];
+  const gateway = {
+    runTurn: async args => { inputs.push(args.input); return { text: '', responseId: 'resp-test', calls: [{ name: 'action_requise', callId: 'call-test', args: { type: 'question', message: 'Question suivante.' } }] }; },
+    screenshot: async () => null,
+  };
+  const browserFiles = { basicGoogleConsent: async () => true };
+  const orchestrator = createOrchestrator({ store, gateway, browserFiles, profile: {}, captureEveryMs: 10000, log: () => {} });
+  try {
+    assert.equal(await orchestrator.resumeBasicGoogleConsent(), true);
+    const deadline = Date.now() + 2000;
+    while ((!inputs.length || orchestrator.isBusy()) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(inputs[0], /clique sur « Continuer »/);
+    assert.ok(item.events.some(event => /reprend automatiquement/.test(event.text)));
+  } finally { orchestrator.dispose(); rmSync(dir, { recursive: true, force: true }); }
+});

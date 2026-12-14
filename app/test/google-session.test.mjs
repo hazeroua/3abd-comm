@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBrowserFiles, googleInterventionFromPage } from '../lib/browser-files.mjs';
+import { createBrowserFiles, googleInterventionFromPage, isBasicGoogleConsent } from '../lib/browser-files.mjs';
 import { fillPrompt } from '../lib/agent-contract.mjs';
 import { renderSetup } from '../public/account.js';
 
@@ -56,6 +56,15 @@ test('l’autorisation Google du portail est une décision de l’étudiant', ()
   const action = googleInterventionFromPage('https://accounts.google.com/signin/oauth/id?client=hellowork', 'Google autorisera Hellowork à accéder à ces informations sur vous. Continuer');
   assert.equal(action.type, 'prise_de_main');
   assert.match(action.message, /clique sur « Continuer » si tu es d’accord/);
+});
+
+test('nom, photo et e-mail seulement : OpenClaw peut confirmer la connexion', () => {
+  const url = 'https://accounts.google.com/signin/oauth/id?client=hellowork';
+  const basic = 'Google autorisera Hellowork à accéder à ces informations sur vous\nHamza Azer\nNom et photo de profil\ncompte@exemple.fr\nAdresse e-mail\nConsultez les Règles de confidentialité';
+  assert.equal(isBasicGoogleConsent(url, basic), true);
+  assert.equal(googleInterventionFromPage(url, basic), null);
+  assert.equal(isBasicGoogleConsent(url, basic.replace('Adresse e-mail\n', 'Adresse e-mail\nAccès à vos contacts\n')), false);
+  assert.equal(googleInterventionFromPage(url, basic.replace('Adresse e-mail\n', 'Adresse e-mail\nAccès à vos contacts\n')).type, 'prise_de_main');
 });
 
 test('l’agent connaît l’état de préparation et garde les étapes sensibles humaines', () => {

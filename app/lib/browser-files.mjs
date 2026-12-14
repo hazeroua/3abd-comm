@@ -3,6 +3,17 @@
 // Le dépôt passe par 3abd, pas par le modèle : le fichier déposé est exactement celui du dossier.
 import { basename } from 'node:path';
 
+export function isBasicGoogleConsent(url, text = '') {
+  if (!/^https:\/\/accounts\.google\.com\/signin\/oauth\//i.test(url)) return false;
+  const body = String(text).slice(0, 3000);
+  const section = body.match(/Google autorisera[\s\S]*?ces informations sur vous([\s\S]*?)(?:Consultez|Pour apporter|En savoir plus|Annuler|Continuer)/i)?.[1];
+  if (!section) return false;
+  const lines = section.split('\n').map(line => line.trim()).filter(Boolean);
+  if (!lines.some(line => /^(?:Nom et photo de profil|Name and profile picture)$/i.test(line)) || !lines.some(line => /^(?:Adresse e-mail|Email address)$/i.test(line))) return false;
+  const other = lines.filter(line => !/^(?:Nom et photo de profil|Name and profile picture|Adresse e-mail|Email address)$/i.test(line) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(line));
+  return other.length <= 1; // le nom du compte ; toute permission supplémentaire reste à valider
+}
+
 export function googleInterventionFromPage(url, text = '') {
   if (!/^https:\/\/accounts\.google\.com\//i.test(url)) return null;
   const body = String(text).slice(0, 3000);
@@ -12,7 +23,8 @@ export function googleInterventionFromPage(url, text = '') {
       ? `Google attend ta confirmation sur ton téléphone : appuie sur ${number}, puis reviens ici et rends la main à l’agent.`
       : 'Google attend une confirmation sur ton téléphone. Valide-la, puis reviens ici et rends la main à l’agent.' };
   }
-  if (/\/signin\/oauth\//i.test(url) && /Google autorisera|Se connecter avec Google|will allow|Sign in with Google/i.test(body)) {
+  if (/\/signin\/oauth\//i.test(url) && /Google autorisera[\s\S]*?ces informations sur vous/i.test(body)) {
+    if (isBasicGoogleConsent(url, body)) return null;
     return { type: 'prise_de_main', message: 'Google demande ton accord pour connecter le portail. Lis les informations affichées, puis clique sur « Continuer » si tu es d’accord. Reviens ensuite ici et rends la main à l’agent.' };
   }
   return null;
@@ -73,26 +85,33 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     } finally { cdp.close(); }
   }
 
-  // Lecture limitée aux pages de validation Google : le numéro à confirmer et le consentement
-  // sont signalés à l'étudiant. Aucun cookie, code, mot de passe ou adresse n'est renvoyé.
-  async function googleIntervention() {
-    if (!enabled) return null;
+  // Lecture limitée aux écrans Google ; seul le type d'action et le nombre à confirmer sortent de cette fonction.
+  async function readGooglePages() {
+    if (!enabled) return [];
     const cdp = await browserSession();
     try {
       const { targetInfos = [] } = await cdp.send('Target.getTargets');
-      for (const target of targetInfos.filter(t => t.type === 'page' && /^https:\/\/accounts\.google\.com\//i.test(t.url || ''))) {
+      const pages = [];
+      for (const target of targetInfos.filter(t => t.type === 'page' && /^https:\/\/accounts\.google\.com\//i.test(t.url || '')).reverse()) {
         if (!/\/challenge(?:\/|\?|$)|\/signin\/oauth\//i.test(target.url)) continue;
         let sessionId;
         try {
           ({ sessionId } = await cdp.send('Target.attachToTarget', { targetId: target.targetId, flatten: true }));
           const result = await cdp.send('Runtime.evaluate', { expression: 'document.body?.innerText || ""', returnByValue: true }, sessionId);
-          const action = googleInterventionFromPage(target.url, result?.result?.value || '');
-          if (action) return action;
+          pages.push({ url: target.url, text: result?.result?.value || '' });
         } finally { if (sessionId) await cdp.send('Target.detachFromTarget', { sessionId }).catch(() => {}); }
       }
-      return null;
+      return pages;
     } finally { cdp.close(); }
   }
+  async function googleIntervention() {
+    for (const page of await readGooglePages()) {
+      const action = googleInterventionFromPage(page.url, page.text);
+      if (action) return action;
+    }
+    return null;
+  }
+  async function basicGoogleConsent() { return (await readGooglePages()).some(page => isBasicGoogleConsent(page.url, page.text)); }
 
   // Vérifie seulement la destination d'un onglet temporaire ; ne lit ni cookies, ni page, ni adresse du compte.
   async function checkGoogle() {
@@ -165,5 +184,5 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     } finally { cdp.close(); }
   }
 
-  return { enabled, upload, attach, openGoogle, checkGoogle, googleIntervention };
+  return { enabled, upload, attach, openGoogle, checkGoogle, googleIntervention, basicGoogleConsent };
 }
