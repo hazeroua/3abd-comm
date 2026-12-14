@@ -1,6 +1,7 @@
 // Espaces étudiants : chaque compte a son propre dossier de données (dossiers, CV, lettres, photo,
 // crédits, profil) et ses propres services. L'identifiant vient toujours de la session, jamais de la requête.
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, cpSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createStore } from './store.mjs';
@@ -105,6 +106,21 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
       }),
     });
     tenant.pendingCharges = new Map();
+    // Facturation d'une opération : réservation, exécution, puis débit ; idempotente avec un identifiant de requête.
+    tenant.charged = async (kind, units, label, work, requestId = null, previous = null) => {
+      if (requestId && !/^[\w-]{8,100}$/.test(requestId)) throw new Error('Identifiant de requête invalide.');
+      const key = `${kind}:${requestId || randomBytes(16).toString('hex')}`;
+      if (requestId && tenant.pendingCharges.has(key)) return tenant.pendingCharges.get(key);
+      if (requestId && previous?.()) return previous();
+      const task = (async () => {
+        if (!units) return credits.run(key, work);
+        credits.reserve(key, units, label, kind);
+        try { const result = await credits.run(key, work); credits.capture(key); return result; }
+        catch (error) { credits.release(key); throw error; }
+      })();
+      if (requestId) tenant.pendingCharges.set(key, task);
+      try { return await task; } finally { if (requestId) tenant.pendingCharges.delete(key); }
+    };
     cache.set(userId, tenant);
     return tenant;
   }

@@ -135,3 +135,8 @@ Un **agent de profil** le rédige au départ (CV + profil + questions), puis pro
 - **Recherche web** : outil de recherche du modèle (activé sur la clé Anthropic) ou API de recherche ; coût par recherche à suivre dans le cockpit.
 - **API d'offres (facultatif)** : France Travail (compte développeur et licence), Adzuna (compte gratuit), seulement si le volume le justifie.
 - **Valeurs par défaut** : 2 veilles par jour, 5 offres au plus par jour, heures calmes 21 h – 8 h.
+
+## Avancement
+
+- **Lot A (outillage) — fait.** `app/lib/tools/registry.mjs` (registre : niveaux, origines, validation, idempotence, journal) et `app/lib/tools/catalog.mjs` (34 outils : profil, CV, photo, lettres, dossiers, machine, crédits, journal). Les routes du dashboard pour le profil, les CV, la photo, les lettres et les dossiers passent par le registre ; `GET /api/tools` liste les outils, `POST /api/tools/<nom>` en appelle un. Seule la prise de main (souris, clavier) reste une route propre au dashboard. `dossier_valider_envoi` n'est appelable que depuis le dashboard ou Telegram, jamais par l'agent.
+- **Étapes faites par l'étudiant** (CAPTCHA, connexion, vérification) : dès que la page change dans son navigateur et reste stable, l'agent reprend seul, sans attendre « Rendre la main ». Le lien Telegram vers « Ma machine » viendra avec le bot (J5-08).

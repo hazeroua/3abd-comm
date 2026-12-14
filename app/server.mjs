@@ -21,6 +21,9 @@ import { send, readJson, security } from './lib/http.mjs';
 import { hashPassword, normalizeEmail, normalizeLogin, createSealer } from './lib/auth.mjs';
 import { createRailway } from './lib/railway.mjs';
 import { createCells } from './lib/cells.mjs';
+import { publicView, cvView } from './lib/views.mjs';
+import { createToolRegistry, httpStatus } from './lib/tools/registry.mjs';
+import { defineTools } from './lib/tools/catalog.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -66,6 +69,8 @@ const modelAvailable = (stage, id) => {
   const provider = id.split('/')[0];
   return stage === 'browser' ? Boolean(browserRefs[provider]) : Boolean(providerKeys[provider]);
 };
+// Registre d'outils commun au dashboard, à l'agent conseiller et à Telegram (jalon 5).
+const tools = defineTools(createToolRegistry({ log: message => console.log(message) }));
 const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
 const accounts = createAccounts({ db, mailer, tenants, cells, env, welcomeCredits, welcomeCap });
 const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCredits, welcomeCap });
@@ -124,21 +129,6 @@ async function bootstrapSeedAccounts() {
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
-function publicView(item, full = false) {
-  const view = {
-    id: item.id, url: item.url, status: item.status, offre: item.offre, createdAt: item.createdAt, updatedAt: item.updatedAt,
-    action: item.action, result: item.result, submitAttempted: item.submitAttempted,
-    cv: item.cv ? { cvId: item.cv.cvId, nom: item.cv.nom, verdict: item.cv.verdict, fige: item.cv.fige, choix: item.cv.choix, depose: item.cv.depose, generation: item.cv.generation, erreurGeneration: item.cv.erreurGeneration, proposition: item.cv.proposition } : null,
-    creditBudgetReached: Boolean(item.creditBudgetReached),
-    creditReserved: Boolean(item.creditNavigationKey),
-    navigationExtraPrice: item.modelChoiceBrowser ? Math.ceil(100 * quote('browser', item.modelChoiceBrowser) / 190) : 100,
-  };
-  if (full) Object.assign(view, { events: item.events, report: item.report, reportHash: item.reportHash, captures: item.captures, approval: item.approval });
-  return view;
-}
-function cvView(cv) {
-  return { id: cv.id, nom: cv.nom, origine: cv.origine, ajouteLe: cv.ajouteLe, taille: cv.taille, fiche: cv.fiche ? { ...cv.fiche, identite: undefined } : null, ficheValidee: cv.ficheValidee, diagnostic: cv.diagnostic || null, avecPhoto: Boolean(cv.avecPhoto) };
-}
 
 // Bureau distant : seulement celui de la machine de l'étudiant connecté, et seulement quand elle tourne.
 const vncAllowed = (user, tenant) => Boolean(user.agentEnabled && tenant.rt?.vncUrl && (tenant.rt.legacy || cells.isAwake(user.id)));
@@ -172,27 +162,17 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
       lettreRevisionExtra: Math.ceil(CREDIT_PRICE.lettreRevisionExtra * letter / 30),
       navigation: quote('browser', choice('browser')) } };
   };
-  async function charged(kind, units, label, work, requestId = null, previous = null) {
-    if (requestId && !/^[\w-]{8,100}$/.test(requestId)) throw new Error('Identifiant de requête invalide.');
-    const key = `${kind}:${requestId || randomBytes(16).toString('hex')}`;
-    if (requestId && pendingCharges.has(key)) return pendingCharges.get(key);
-    if (requestId && previous?.()) return previous();
-    const task = (async () => {
-      if (!units) return credits.run(key, work);
-      credits.reserve(key, units, label, kind);
-      try { const result = await credits.run(key, work); credits.capture(key); return result; }
-      catch (error) { credits.release(key); throw error; }
-    })();
-    if (requestId) pendingCharges.set(key, task);
-    try { return await task; } finally { if (requestId) pendingCharges.delete(key); }
+  const charged = tenant.charged;
+  // Les actions passent par le registre d'outils : mêmes règles, même journal que pour l'agent.
+  const toolCtx = { user, tenant, origin: 'dashboard', deps: { cvService, cells, quote, CREDIT_PRICE, AGENT_LOCKED } };
+  async function runTool(name, input, status = 200, callId = undefined, shape = result => result) {
+    try { return send(response, status, shape(await tools.call(name, input, { ...toolCtx, callId }))); }
+    catch (error) { return send(response, error.status || httpStatus(error), { error: error.message, code: error.code, missing: error.missing }); }
   }
-  function letterFamily(id) {
-    const letters = store.letters(); let letter = letters.find(x => x.id === id);
-    if (!letter) return [];
-    while (letter.parentId) { const parent = letters.find(x => x.id === letter.parentId); if (!parent) break; letter = parent; }
-    const rootId = letter.id;
-    return letters.filter(x => { let candidate = x; while (candidate.parentId) { const parent = letters.find(y => y.id === candidate.parentId); if (!parent) break; candidate = parent; } return candidate.id === rootId; });
-  }
+  const pick = (body, keys) => Object.fromEntries(keys.filter(key => body[key] !== undefined && body[key] !== null && body[key] !== '').map(key => [key, body[key]]));
+  if (path === '/api/tools' && request.method === 'GET') return send(response, 200, tools.describe('dashboard'));
+  const toolMatch = path.match(/^\/api\/tools\/([a-z][a-z0-9_]{1,63})$/);
+  if (toolMatch && request.method === 'POST') { const body = await readJson(request, 8_000_000); return runTool(toolMatch[1], body.input || {}, 200, body.callId); }
 
   if (path === '/api/session') return send(response, 200, { ok: true, vnc: Boolean(tenant.rt?.vncUrl), cv: Boolean(cvService), depotAuto: Boolean(tenant.rt?.browserFiles.enabled), agentEnabled: user.agentEnabled });
   if (path === '/api/health') {
@@ -243,22 +223,12 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
   }
   if (path === '/api/letters' && request.method === 'GET') return send(response, 200, letterService.snapshot());
   if (path === '/api/letters' && request.method === 'POST') {
-    try {
-      const body = await readJson(request, 30_000);
-      const revisions = body.parentId ? letterFamily(body.parentId).filter(x => x.parentId).length : 0;
-      const units = body.parentId ? (revisions < 2 ? 0 : Math.ceil(CREDIT_PRICE.lettreRevisionExtra * quote('letter', tenant.modelSettings.forStage('letter')) / 30)) : quote('letter', tenant.modelSettings.forStage('letter'));
-      return send(response, 201, await charged('lettre', units, `${body.parentId ? 'Révision supplémentaire de lettre' : 'Lettre et deux révisions'} · ${tenant.modelSettings.forStage('letter').model}`, () => letterService.generate(body), body.requestId, () => store.letters().find(letter => letter.requestId === body.requestId)));
-    } catch (error) { return send(response, error.code === 'INSUFFICIENT_CREDITS' ? 402 : 400, { error: error.message, missing: error.missing }); }
+    const body = await readJson(request, 30_000);
+    return runTool('lettre_generer', pick(body, ['title', 'company', 'description', 'instructions', 'parentId', 'applicationId', 'exampleIds']), 201, body.requestId);
   }
-  if (path === '/api/letter-examples' && request.method === 'POST') {
-    try { return send(response, 201, letterService.addExample(await readJson(request, 20_000))); }
-    catch (error) { return send(response, 400, { error: error.message }); }
-  }
+  if (path === '/api/letter-examples' && request.method === 'POST') return runTool('exemple_lettre_ajouter', pick(await readJson(request, 20_000), ['title', 'context', 'text']), 201);
   const exampleMatch = path.match(/^\/api\/letter-examples\/([\w-]+)$/);
-  if (exampleMatch && request.method === 'DELETE') {
-    try { letterService.removeExample(exampleMatch[1]); return send(response, 200, { ok: true }); }
-    catch (error) { return send(response, 404, { error: error.message }); }
-  }
+  if (exampleMatch && request.method === 'DELETE') return runTool('exemple_lettre_supprimer', { exempleId: exampleMatch[1] });
   if (path === '/api/letter-prompt' && request.method === 'POST') {
     try { return send(response, 201, letterService.editPrompt(await readJson(request, 40_000))); }
     catch (error) { return send(response, 409, { error: error.message }); }
@@ -275,76 +245,53 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
   const letterMatch = path.match(/^\/api\/letters\/([\w-]+)(?:\/(feedback))?$/);
   if (letterMatch) {
     if (letterMatch[2] === 'feedback' && request.method === 'POST') {
-      try {
-        const body = await readJson(request, 5000);
-        const globalCount = letterFamily(letterMatch[1]).flatMap(x => x.feedback || []).filter(f => f.global).length;
-        const units = body.global && globalCount >= 2 ? CREDIT_PRICE.retourGlobalExtra : 0;
-        const previous = () => {
-          const letter = letterService.getLetter(letterMatch[1]);
-          const feedback = letter?.feedback.find(f => f.requestId === body.requestId);
-          return feedback ? { letter, prompt: feedback.promptVersion ? letterService.getPrompt(feedback.promptVersion) : null } : null;
-        };
-        return send(response, 201, await charged('retour-global', units, 'Analyse supplémentaire du retour', () => letterService.addFeedback(letterMatch[1], body), body.requestId, previous));
-      } catch (error) { return send(response, error.code === 'INSUFFICIENT_CREDITS' ? 402 : 400, { error: error.message, missing: error.missing }); }
+      const body = await readJson(request, 5000);
+      return runTool('lettre_retour', { lettreId: letterMatch[1], ...pick(body, ['text', 'global']) }, 201, body.requestId);
     }
     if (!letterMatch[2] && request.method === 'GET') {
       const letter = letterService.getLetter(letterMatch[1]);
       return letter ? send(response, 200, letter) : send(response, 404, { error: 'Lettre introuvable.' });
     }
   }
-  if (path === '/api/photo' && request.method === 'GET') return send(response, 200, photoService.state());
+  if (path === '/api/photo' && request.method === 'GET') return runTool('photo_etat', {});
   if (path === '/api/photo' && request.method === 'POST') {
     const body = await readJson(request, 8_000_000);
-    try {
-      const state = body.action === 'delete' ? photoService.remove()
-        : body.action === 'remove_background' ? await photoService.removeBackground()
-        : await photoService.upload(Buffer.from(String(body.data || ''), 'base64'));
-      return send(response, 200, state);
-    } catch (error) { return send(response, 400, { error: error.message }); }
+    if (body.action === 'delete') return runTool('photo_supprimer', {});
+    if (body.action === 'remove_background') return runTool('photo_retirer_fond', {});
+    return runTool('photo_definir', { imageBase64: String(body.data || '') });
   }
   if (path === '/api/photo/original' || path === '/api/photo/processed') {
     const image = photoService.read(path.endsWith('processed') ? 'processed' : 'original');
     return image ? send(response, 200, image, { 'content-type': 'image/png' }) : send(response, 404, { error: 'Photo introuvable.' });
   }
-  if (path === '/api/cvs' && request.method === 'GET') return send(response, 200, store.cvs().map(cvView));
+  if (path === '/api/cvs' && request.method === 'GET') return runTool('cv_lister', {});
   if (path === '/api/cvs' && request.method === 'POST') {
     const body = await readJson(request, 8_000_000);
-    try {
-      const cv = body.texte ? await charged('cv-texte', Math.max(quote('cv_write', tenant.modelSettings.forStage('cv_write')), quote('cv_read', tenant.modelSettings.forStage('cv_read'))), `CV mis en page et analysé · ${tenant.modelSettings.forStage('cv_write').model}`, () => orchestrator.addCvFromText(body.nom, String(body.texte).slice(0, 20000)))
-        : await charged('cv-fiche', cvService ? quote('cv_read', tenant.modelSettings.forStage('cv_read')) : 0, `Fiche IA du CV · ${tenant.modelSettings.forStage('cv_read').model}`, () => orchestrator.addCvFromPdf(body.nom, Buffer.from(String(body.data || ''), 'base64')));
-      orchestrator.notifyAll();
-      return send(response, 201, cvView(cv));
-    } catch (error) { return send(response, error.code === 'INSUFFICIENT_CREDITS' ? 402 : 400, { error: error.message, missing: error.missing }); }
+    return body.texte ? runTool('cv_importer_texte', { ...pick(body, ['nom']), texte: String(body.texte).slice(0, 20000) }, 201)
+      : runTool('cv_importer_pdf', { ...pick(body, ['nom']), pdfBase64: String(body.data || '') }, 201);
   }
   const cvMatch = path.match(/^\/api\/cvs\/([\w-]+)(?:\/(pdf|delete))?$/);
   if (cvMatch) {
     const cv = store.cv(cvMatch[1]);
     if (!cv) return send(response, 404, { error: 'CV introuvable.' });
     if (cvMatch[2] === 'pdf') return send(response, 200, await readFile(store.cvPath(cv.id)), { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="cv.pdf"`, 'x-frame-options': 'SAMEORIGIN' });
-    if (request.method !== 'POST') return send(response, 200, cvView(cv));
-    if (cvMatch[2] === 'delete') { store.removeCv(cv.id); orchestrator.notifyAll(); return send(response, 200, { ok: true }); }
+    if (request.method !== 'POST') return runTool('cv_detail', { cvId: cv.id });
+    if (cvMatch[2] === 'delete') return runTool('cv_supprimer', { cvId: cv.id });
     const body = await readJson(request);
-    if (body.nom) cv.nom = String(body.nom).slice(0, 80);
-    if (body.fiche && typeof body.fiche === 'object') {
-      const f = body.fiche; const lines = v => (Array.isArray(v) ? v : String(v || '').split(/[\n,]/)).map(x => String(x).trim()).filter(Boolean).slice(0, 60);
-      const facts = v => (Array.isArray(v) ? v : String(v || '').split('\n')).map(x => String(x).trim()).filter(Boolean).slice(0, 100);
-      cv.fiche = { ...(cv.fiche || {}), titre: String(f.titre ?? cv.fiche?.titre ?? ''), resume: String(f.resume ?? cv.fiche?.resume ?? ''), postes_vises: lines(f.postes_vises ?? cv.fiche?.postes_vises), competences: lines(f.competences ?? cv.fiche?.competences), faits: facts(f.faits ?? cv.fiche?.faits), langue: ['fr', 'en', 'autre'].includes(f.langue) ? f.langue : (cv.fiche?.langue || 'fr') };
-      cv.ficheValidee = true;
-    }
-    store.save(); orchestrator.notifyAll();
-    return send(response, 200, cvView(cv));
+    // Le formulaire envoie des listes sous forme de texte : une ligne (ou une virgule) par élément.
+    const lines = (v, max) => v === undefined ? undefined : (Array.isArray(v) ? v : String(v || '').split(max ? /[\n,]/ : '\n')).map(x => String(x).trim()).filter(Boolean).slice(0, max ? 60 : 100);
+    const f = body.fiche && typeof body.fiche === 'object' ? body.fiche : null;
+    const fiche = f ? Object.fromEntries(Object.entries({ titre: f.titre === undefined ? undefined : String(f.titre).slice(0, 200), resume: f.resume === undefined ? undefined : String(f.resume).slice(0, 2000),
+      postes_vises: lines(f.postes_vises, true), competences: lines(f.competences, true), faits: lines(f.faits, false), langue: ['fr', 'en', 'autre'].includes(f.langue) ? f.langue : undefined }).filter(([, v]) => v !== undefined)) : undefined;
+    return runTool('cv_modifier_fiche', { cvId: cv.id, ...(body.nom ? { nom: String(body.nom).slice(0, 80) } : {}), ...(fiche ? { fiche } : {}) });
   }
-  if (path === '/api/applications' && request.method === 'GET') {
-    return send(response, 200, [...store.all()].reverse().map(item => publicView(item)));
-  }
+  if (path === '/api/applications' && request.method === 'GET') return runTool('dossiers_lister', {});
   if (path === '/api/applications' && request.method === 'POST') {
-    if (!user.agentEnabled) return send(response, 403, { error: AGENT_LOCKED, code: 'AGENT_LOCKED' });
-    if (!tenant.rt) return send(response, 409, { error: 'Ta machine est en cours de préparation. Réessaie dans quelques minutes.', code: 'MACHINE_NOT_READY' });
     const { url: offerUrl } = await readJson(request);
     try { const parsed = new URL(String(offerUrl || '')); if (!/^https?:$/.test(parsed.protocol)) throw new Error(); }
     catch { return send(response, 400, { error: 'Entre un lien http ou https valide.' }); }
-    try { const { item, existed } = orchestrator.create(String(offerUrl)); return send(response, existed ? 200 : 201, { ...publicView(item, true), existed }); }
-    catch (error) { return send(response, error.code === 'INSUFFICIENT_CREDITS' ? 402 : 400, { error: error.message, missing: error.missing }); }
+    try { const result = await tools.call('dossier_creer', { url: String(offerUrl) }, toolCtx); return send(response, result.existed ? 200 : 201, result); }
+    catch (error) { return send(response, httpStatus(error), { error: error.message, code: error.code, missing: error.missing }); }
   }
   const match = path.match(/^\/api\/applications\/([\w-]+)(?:\/(answer|approve|relaunch|capture|stop|cancel|resume|control|cv|cv\.pdf))?$/);
   if (match) {
@@ -365,14 +312,20 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
     if (request.method !== 'POST') return send(response, 405, { error: 'Méthode non autorisée.' });
     if (!user.agentEnabled && !['stop', 'cancel'].includes(verb)) return send(response, 403, { error: AGENT_LOCKED, code: 'AGENT_LOCKED' });
     const body = await readJson(request);
-    const outcome = verb === 'answer' ? orchestrator.answer(id, body.text)
-      : verb === 'approve' ? orchestrator.approve(id, body.reportHash)
-      : verb === 'stop' ? orchestrator.stop(id)
-      : verb === 'cancel' ? orchestrator.cancel(id)
-      : verb === 'resume' ? orchestrator.resume(id)
-      : verb === 'cv' ? await orchestrator.cvDecision(id, body)
-      : verb === 'control' ? await (body.op === 'take' ? orchestrator.takeControl(id) : body.op === 'release' ? orchestrator.releaseControl(id, body.note) : orchestrator.controlAction(id, body))
-      : orchestrator.relaunch(id);
+    if (verb === 'answer') return runTool('dossier_repondre', { dossierId: id, texte: String(body.text || '') });
+    if (verb === 'approve') return runTool('dossier_valider_envoi', { dossierId: id, reportHash: String(body.reportHash || '') });
+    if (verb === 'stop') return runTool('dossier_arreter', { dossierId: id });
+    if (verb === 'cancel') return runTool('dossier_annuler', { dossierId: id });
+    if (verb === 'resume') return runTool('dossier_reprendre', { dossierId: id });
+    if (verb === 'relaunch' || !verb) return runTool('dossier_relancer', { dossierId: id });
+    if (verb === 'cv') {
+      const input = { dossierId: id, action: body.action, ...pick(body, ['cvId', 'instructions', 'photoVariante']) };
+      if (body.photoChoix) input.photo = Boolean(body.avecPhoto);
+      if (input.instructions) input.instructions = String(input.instructions).slice(0, 800);
+      return runTool('dossier_decision_cv', input);
+    }
+    // Prise de main (souris, clavier) : propre au dashboard, hors registre d'outils.
+    const outcome = await (body.op === 'take' ? orchestrator.takeControl(id) : body.op === 'release' ? orchestrator.releaseControl(id, body.note) : orchestrator.controlAction(id, body));
     if (outcome.error) return send(response, 409, { error: outcome.error });
     return send(response, 200, publicView(outcome.item, true));
   }
