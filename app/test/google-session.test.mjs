@@ -46,6 +46,8 @@ test('Google est ouvert dans le navigateur persistant de la machine', async () =
 test('l’agent connaît l’état de préparation et garde les étapes sensibles humaines', () => {
   const prompt = fillPrompt({ url: 'https://offre.test' }, { email: 'etudiant@test.fr' }, true);
   assert.match(prompt, /Session Google préparée.*oui/);
+  assert.match(prompt, /déjà connecté au site de candidature/);
+  assert.match(prompt, /essaie « Continuer avec Google »/);
   assert.match(fillPrompt({ url: 'https://offre.test' }, {}, false), /non confirmée/);
 });
 
