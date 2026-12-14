@@ -14,6 +14,8 @@ La page « E-mail et accès » affiche la connexion Gmail et les comptes conserv
 
 Créer dans Google Cloud un client OAuth **Application Web** et déclarer l'URI de retour exacte `https://3abd-dashboard-production.up.railway.app/api/mailbox/callback`. Configurer dans le service dashboard Railway :
 
+État au 14 décembre 2026 : projet Google Cloud `abd-517715` créé sous le compte propriétaire, client OAuth Web « 3abd Dashboard » créé, Gmail API activée et `gmail.readonly` déclarée. Le projet est en mode **Test** et seul le compte propriétaire figure parmi les utilisateurs de test. Les trois variables OAuth ci-dessous sont **préparées dans Railway**, sans déploiement. La PR de l'application reste en brouillon.
+
 | Variable | Valeur |
 | --- | --- |
 | `GOOGLE_OAUTH_CLIENT_ID` | ID du client OAuth Web |
