@@ -89,13 +89,14 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
     return runtimes.get(user.id);
   }
 
-  async function healthy(rt) {
+  async function healthParts(rt) {
     const [agent, browser] = await Promise.all([
       rt.gateway.health().then(h => h.ok).catch(() => false),
       rt.browserHealthUrl ? fetch(rt.browserHealthUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.ok).catch(() => false) : true,
     ]);
-    return agent && browser;
+    return { agent, browser };
   }
+  async function healthy(rt) { const { agent, browser } = await healthParts(rt); return agent && browser; }
   async function waitHealthy(rt, timeoutMs) {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) { if (await healthy(rt)) return true; await sleep(settings.pollMs); }
@@ -180,11 +181,19 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
       await railway.upsertVariables(cell.agentServiceId, settings.extraKeys, false);
       cell.modelKeysSynced = true; await save(userId, cell);
     }
-    if (await healthy(rt)) { rt.awake = true; return rt; }
+    const health = await healthParts(rt);
+    if (health.agent && health.browser) {
+      rt.awake = true; rt.lastUsed = Date.now();
+      if (cell.status !== 'ready') { cell.status = 'ready'; await save(userId, cell); }
+      return rt;
+    }
     await makeRoom(userId);
-    for (const serviceId of [cell.browserServiceId, cell.agentServiceId]) {
+    for (const [serviceId, isHealthy] of [[cell.browserServiceId, health.browser], [cell.agentServiceId, health.agent]]) {
+      if (isHealthy) continue;
       const latest = await railway.latestDeployment(serviceId).catch(() => null);
-      if (!latest || (!RUNNING.has(latest.status) && !PENDING.has(latest.status))) await railway.redeploy(serviceId);
+      // Railway peut encore annoncer SUCCESS après deploymentStop, alors que le service n'a
+      // plus aucune instance active. Le test de santé ci-dessus fait foi pour le réveil.
+      if (!latest || !PENDING.has(latest.status)) await railway.redeploy(serviceId);
     }
     if (!(await waitHealthy(rt, 6 * 60_000))) throw new Error('Ta machine met trop de temps à démarrer. Réessaie dans quelques minutes.');
     rt.awake = true; rt.lastUsed = Date.now();
