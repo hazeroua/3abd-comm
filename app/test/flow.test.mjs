@@ -199,11 +199,12 @@ test('arrêter puis reprendre l’agent', async () => {
   await waitFor(created.json.id, ['review']);
 });
 
-test('on ne peut pas arrêter un dossier qui ne tourne pas', async () => {
+test('arrêter un dossier qui ne tourne plus ne change rien et renvoie son état réel', async () => {
   const list = (await api('/api/applications')).json;
   const done = list.find(i => i.status === 'confirmed');
   const r = await api(`/api/applications/${done.id}/stop`, {});
-  assert.equal(r.status, 409);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.status, 'confirmed');
 });
 
 test('coupe-circuit : une capture analysée par un modèle désactive les captures', async () => {
