@@ -6,6 +6,7 @@ import { cleanProfile, profileComplete, PROFILE_FIELDS } from '../tenants.mjs';
 import { SEARCH_FIELDS, missingEssentials, draftSearchProfile } from '../search-profile.mjs';
 import { fetchPublicPage, isBlockedHostname, isPrivateAddress, parseJobPostings, domainOf } from '../web.mjs';
 import { STATUTS } from '../offers.mjs';
+import { ANSWER_TYPES, AnswerError } from '../answers.mjs';
 import { lookup } from 'node:dns/promises';
 
 const obj = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -269,6 +270,10 @@ export function defineTools(registry) {
       return outcome(await method(ctx.tenant.orchestrator, input));
     } });
   step('dossier_repondre', 'Répond à la question posée par l’agent navigateur sur un dossier, puis il reprend.', (o, i) => o.answer(i.dossierId, i.texte), { texte: str('Réponse', 4000) }, ['texte']);
+  step('dossier_repondre_questions', 'Répond au formulaire de questions posé par l’agent navigateur sur un dossier (une valeur par clé), puis il reprend. Les réponses réutilisables sont gardées dans « Mes réponses », sauf si retenir[cle] vaut false.',
+    (o, i) => o.answerQuestions(i.dossierId, Object.fromEntries(Object.entries(i.reponses || {}).map(([k, v]) => [k, typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : ''])),
+      { remember: Object.fromEntries(Object.entries(i.retenir || {}).map(([k, v]) => [k, v !== false])), note: i.note }),
+    { reponses: { type: 'object', description: 'Valeurs par clé de question, ex. { "disponibilite": "septembre 2027" }' }, retenir: { type: 'object', description: 'Clé → false pour ne pas garder une réponse' }, note: str('Précision libre pour l’agent', 1000) }, ['reponses']);
   step('dossier_arreter', 'Arrête le travail en cours sur un dossier (il peut être repris).', (o, i) => o.stop(i.dossierId));
   step('dossier_annuler', 'Annule un dossier.', (o, i) => o.cancel(i.dossierId));
   step('dossier_reprendre', 'Reprend un dossier arrêté là où il en était.', (o, i) => o.resume(i.dossierId));
@@ -296,6 +301,17 @@ export function defineTools(registry) {
   // ——— E-mail et comptes des portails (jamais de mot de passe ni de jeton) ———
   tool({ name: 'acces_lister', level: 'lecture', description: 'Connexions de l’étudiant : Gmail relié à 3abd (pour créer et confirmer les comptes des portails), session « Continuer avec Google » dans sa machine, et comptes créés sur les portails (site, adresse, état). Ne donne jamais de mot de passe. Si Gmail n’est pas relié ou a expiré, propose-lui de le connecter dans « E-mail et accès ».',
     run: ctx => ({ gmail: ctx.tenant.mailbox.status(), googleMachine: { pret: Boolean(ctx.tenant.googleSession().ready) }, comptes: ctx.tenant.portalAccounts.list() }) });
+
+  // ——— « Mes réponses » : réponses aux questions des formulaires, données une fois pour toutes ———
+  const answerError = error => { if (error instanceof AnswerError) throw new ToolError('INVALID', error.message); throw error; };
+  tool({ name: 'reponses_lister', level: 'lecture', description: 'Réponses de l’étudiant aux questions des formulaires de candidature (disponibilité, années d’expérience, permis, prétentions, consentements…), réutilisées automatiquement à chaque candidature.',
+    run: ctx => ctx.tenant.answers.list() });
+  tool({ name: 'reponse_definir', level: 'ecriture', description: 'Ajoute ou modifie une réponse réutilisable pour les formulaires. Agis de toi-même : dès que l’étudiant donne une information qui revient dans les formulaires (disponibilité, années d’expérience, permis, mobilité, prétentions salariales, situation de handicap déclarée ou non, comment il a connu l’offre…), enregistre-la avec une clé stable et générique en snake_case. Jamais de mot de passe, de code ni de donnée bancaire.',
+    input: obj({ cle: str('Clé stable, ex. annees_experience_apres_bac5', 60), libelle: str('Question en français', 200), valeur: str('Réponse', 4000), type: { type: 'string', enum: ANSWER_TYPES }, options: { type: 'array', maxItems: 20, items: str('Option', 120) } }, ['cle', 'libelle', 'valeur']),
+    run: (ctx, i) => { try { return ctx.tenant.answers.set(i, ctx.origin === 'dashboard' ? 'etudiant' : 'agent'); } catch (error) { return answerError(error); } } });
+  tool({ name: 'reponse_supprimer', level: 'ecriture', description: 'Supprime une réponse de « Mes réponses » (l’agent posera à nouveau la question la prochaine fois).',
+    input: obj({ cle: str('Clé de la réponse', 60) }, ['cle']),
+    run: (ctx, { cle }) => { if (!ctx.tenant.answers.remove(cle, ctx.origin === 'dashboard' ? 'etudiant' : 'agent')) throw new ToolError('NOT_FOUND', 'Réponse introuvable.'); return { supprimee: cle }; } });
 
   // ——— Journal ———
   tool({ name: 'journal_outils', level: 'lecture', description: 'Derniers appels d’outils sur le compte (qui, quoi, résultat).', input: obj({ limite: { type: 'integer', description: 'Nombre d’entrées (50 max)' } }),

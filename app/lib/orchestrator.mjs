@@ -6,6 +6,7 @@ import { renderCvPdf as renderPdf } from './cv.mjs';
 import { inspectCvPdf } from './ats.mjs';
 import { readCvSource, fixIdentity } from './cv-source.mjs';
 import { INSTRUCTIONS, TOOLS, fillPrompt, SUBMIT_ORDER, releasePrompt } from './agent-contract.mjs';
+import { cleanQuestion, normalizeValue } from './answers.mjs';
 import { canonicalUrl } from './store.mjs';
 import { quote } from './models.mjs';
 
@@ -28,7 +29,7 @@ export function createLane() {
   return lane;
 }
 
-export function createOrchestrator({ store, gateway, profile, googleSession = () => ({ ready: false }), saveGoogleSession = () => {}, mailbox = null, portalAccounts = null, cvService = null, browserFiles = null, photoService = null, credits = null, modelSettings = null, autoSubmit = false, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
+export function createOrchestrator({ store, gateway, profile, googleSession = () => ({ ready: false }), saveGoogleSession = () => {}, mailbox = null, portalAccounts = null, answers = null, cvService = null, browserFiles = null, photoService = null, credits = null, modelSettings = null, autoSubmit = false, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
   const listeners = new Set();
   const live = new Map(); // id -> { capture, narration }
   const me = {};
@@ -319,9 +320,48 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
         input = fco(call.callId, `3abd a tenté de sélectionner le CV ${item.cv.depose.fichier} dans le formulaire (${item.cv.depose.verification === 'champ' ? 'nom confirmé dans le champ' : 'affichage du portail à confirmer'}). Observe à nouveau la page. Si elle montre un rejet, donne son message exact ; si le fichier apparaît, continue. Ne conclus pas à un échec sur la seule absence de confirmation de l'outil.`);
         continueResponse = true; continue;
       }
+      // Questions déjà répondues dans « Mes réponses » : 3abd répond à la place de l'étudiant, sans arrêter le dossier.
+      if (call?.name === 'action_requise' && call.args?.type === 'questions') {
+        const questions = askedQuestions(call.args);
+        if (questions.length && questions.every(q => q.connue)) {
+          event(item, 'info', `L’agent a utilisé tes réponses enregistrées (${questions.map(q => q.libelle).join(', ')}).`);
+          input = fco(call.callId, answersOutput(questions.map(q => ({ ...q, valeur: q.connue })))); continueResponse = true; continue;
+        }
+      }
       return handleCalls(item, result);
     }
     throw new Error("trop d'allers-retours avec l'agent");
+  }
+
+  // ——— Questions des formulaires et « Mes réponses » ———
+  function askedQuestions(args = {}) {
+    const seen = new Set();
+    return (Array.isArray(args.questions) ? args.questions : []).map(cleanQuestion)
+      .filter(q => !q.secret && !seen.has(q.cle) && seen.add(q.cle))
+      .map(q => ({ ...q, connue: q.reutilisable ? answers?.get(q.cle)?.valeur || null : null }));
+  }
+  function answersOutput(list, note = '') {
+    const lines = list.map(q => `- ${q.libelle} [${q.cle}] : ${q.valeur ? q.valeur : 'pas de réponse (laisse vide si le champ est facultatif ; sinon appelle action_requise)'}`);
+    return `Réponses de l'étudiant :\n${lines.join('\n')}${note ? `\nPrécision de l'étudiant : ${note}` : ''}\nRemplis les champs correspondants sur la page réelle, puis continue la candidature avec les mêmes règles (aucun envoi, dossier_pret à la fin).`;
+  }
+  function answerQuestions(id, values = {}, { remember = {}, note = '' } = {}) {
+    const item = store.get(id);
+    if (!item || item.status !== 'action' || item.action?.type !== 'questions') return { error: "Ce dossier n'attend pas de réponses." };
+    const list = (item.action.questions || []).map(q => ({ ...q, valeur: normalizeValue(q.type, values[q.cle]) }));
+    const missing = list.filter(q => q.obligatoire && !q.valeur);
+    if (missing.length) return { error: `Réponse manquante : ${missing.map(q => q.libelle).join(', ')}.` };
+    const saved = [];
+    for (const q of list) {
+      if (!q.valeur || !q.reutilisable || remember[q.cle] === false || !answers) continue;
+      try { answers.set({ cle: q.cle, libelle: q.libelle, type: q.type, options: q.options, valeur: q.valeur }, 'etudiant'); saved.push(q.libelle); } catch { /* réponse non retenue : elle part quand même à l'agent */ }
+    }
+    const callId = item.pendingCall?.name === 'action_requise' ? item.pendingCall.callId : null;
+    item.action = null;
+    setStatus(item, 'queued');
+    event(item, 'info', `Réponses transmises. L’agent reprend.${saved.length ? ` Gardées pour tes prochaines candidatures : ${saved.join(', ')}.` : ''}`);
+    const output = answersOutput(list, String(note || '').trim().slice(0, 1000));
+    enqueue(id, async signal => { setStatus(item, 'running'); await agentStep(item, callId ? fco(callId, output) : output, signal, Boolean(callId)); });
+    return { item };
   }
 
   async function portalTool(call, signal) {
@@ -555,6 +595,10 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
       event(item, 'info', 'Formulaire rempli. Dossier prêt à relire, rien n’a été envoyé.');
     } else if (call.name === 'action_requise') {
       item.action = call.args;
+      if (call.args.type === 'questions') {
+        const questions = askedQuestions(call.args).map(({ connue, secret, ...q }) => ({ ...q, ...(connue ? { valeur: connue } : {}) }));
+        item.action = questions.length ? { ...call.args, questions } : { ...call.args, type: 'question', questions: undefined };
+      }
       if (call.args.raison_connexion === 'google_reconnexion') saveGoogleSession({ ready: false });
       await keepCapture(item, 'action-requise');
       setStatus(item, 'action');
@@ -572,7 +616,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   async function runFill(item, signal) {
     setStatus(item, 'running');
     event(item, 'info', "L'agent ouvre l'offre.");
-    await agentStep(item, fillPrompt(item, typeof profile === "function" ? profile() : profile, { gmailEmail: mailbox?.status().connected ? mailbox.status().email : null, googleReady: googleSession().ready }), signal);
+    await agentStep(item, fillPrompt(item, typeof profile === "function" ? profile() : profile, { gmailEmail: mailbox?.status().connected ? mailbox.status().email : null, googleReady: googleSession().ready, answers: answers?.forPrompt() || [] }), signal);
   }
 
   async function finishSubmit(item, args) {
@@ -796,7 +840,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   }
 
   return {
-    create, answer, approve, relaunch, stop, cancel, resume, takeControl, controlAction, releaseControl, resumeBasicGoogleConsent, resumePendingSubmissions,
+    create, answer, answerQuestions, approve, relaunch, stop, cancel, resume, takeControl, controlAction, releaseControl, resumeBasicGoogleConsent, resumePendingSubmissions,
     cvDecision, addCvFromPdf, addCvFromText, notifyAll: () => { for (const listener of listeners) listener('cvs'); },
     capture: id => live.get(id)?.capture || null,
     // Capture à la demande (page ouverte, agent à l'arrêt), au plus une toutes les 2 secondes.

@@ -10,6 +10,7 @@ import { createOrchestrator, createLane } from './orchestrator.mjs';
 import { createPhotoService } from './photo.mjs';
 import { createLetterService } from './letters.mjs';
 import { createSearchProfile } from './search-profile.mjs';
+import { createAnswers } from './answers.mjs';
 import { createOffers, createPistes } from './offers.mjs';
 import { createMailbox } from './mailbox.mjs';
 import { createPortalAccounts } from './portal-accounts.mjs';
@@ -58,6 +59,7 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
     const tenant = { userId, dir, store, credits, rt: null, lane: createLane() };
     tenant.mailbox = createMailbox({ dir, sealer, ...googleOAuth });
     tenant.portalAccounts = createPortalAccounts({ dir, sealer });
+    tenant.answers = createAnswers({ dir });
     const modelsFile = join(dir, 'models.json');
     let choices = defaultSettings();
     try { choices = { ...choices, ...JSON.parse(readFileSync(modelsFile, 'utf8')) }; } catch { /* nouveaux comptes */ }
@@ -103,7 +105,7 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
     tenant.photoService = createPhotoService(dir);
     tenant.letterService = createLetterService({ store, llm });
     tenant.orchestrator = createOrchestrator({
-      store, gateway, profile: readProfile, googleSession: tenant.googleSession, saveGoogleSession: tenant.saveGoogleSession, mailbox: tenant.mailbox, portalAccounts: tenant.portalAccounts,
+      store, gateway, profile: readProfile, googleSession: tenant.googleSession, saveGoogleSession: tenant.saveGoogleSession, mailbox: tenant.mailbox, portalAccounts: tenant.portalAccounts, answers: tenant.answers,
       cvService, browserFiles, photoService: tenant.photoService, credits, modelSettings: tenant.modelSettings,
       autoSubmit, captureEveryMs, resizeOnControl, lane: tenant.lane, log,
       // Avant chaque travail de l'agent : on réveille la machine de l'étudiant si elle dort.

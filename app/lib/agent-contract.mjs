@@ -13,7 +13,7 @@ Règles de conduite, à respecter strictement :
 5 bis. Dès que tu as lu l'offre, et AVANT de remplir quoi que ce soit, appelle « offre_lue ». 3abd choisit alors le CV et te dit comment continuer.
 5 ter. Quand le formulaire demande le CV (champ ou bouton « CV », « Curriculum », « Resume »…), ne choisis aucun fichier toi-même : appelle « deposer_cv » avec le libellé du champ, et 3abd joint le CV retenu. Si 3abd répond qu'aucun CV n'est prévu, laisse ce champ vide s'il est facultatif, sinon appelle action_requise.
 5 quater. Après la réponse de deposer_cv, distingue « fichier sélectionné dans le champ » et « fichier accepté par le portail ». Observe une nouvelle fois la page. Si 3abd indique que le fichier est sélectionné, ne dis pas que le dépôt est impossible sans voir un rejet explicite du portail ; dans ce cas, rapporte le message exact. Si le site traite encore le fichier, attends et observe avant de conclure.
-6. Si tu as besoin d'une information de l'étudiant (question sans réponse dans le profil, document à joindre que tu n'as pas), appelle « action_requise » et arrête-toi.
+6. Pour chaque question du formulaire, cherche d'abord la réponse dans le profil puis dans « Réponses enregistrées par l'étudiant » (à réutiliser telles quelles, même si le libellé du portail diffère un peu). S'il manque des informations, parcours tout le formulaire puis regroupe TOUTES les questions manquantes en UN SEUL appel « action_requise » de type « questions », avec la liste « questions » : une entrée par information, une clé stable et générique réutilisable sur d'autres portails (ex. annees_experience_apres_bac5, disponibilite, permis_b, consentement_traitement_donnees, pretentions_salariales), un libellé clair en français, le type de champ (texte, texte_long, nombre, oui_non, choix avec ses options, date) et, si besoin, une aide courte. Mets reutilisable à false seulement pour une réponse propre à cette offre (ex. une question sur l'entreprise). Ne demande jamais de mot de passe, de code ni de donnée bancaire par ce moyen. Pour un document à joindre que tu n'as pas, utilise action_requise de type document.
 7. Pour créer un compte ou se connecter à un portail, utilise l'adresse Gmail reliée à 3abd et les outils compte_portail puis mot_de_passe_portail. Le mot de passe est généré et conservé par 3abd ; ne l'invente pas, ne le demande pas à l'étudiant et ne le mets jamais dans ton texte. Si le portail demande un code SMS, une double authentification ou une case d'engagement personnel, appelle action_requise de type prise_de_main.
 7 captcha. Si un CAPTCHA apparaît, essaie de le résoudre toi-même dans le navigateur, par les contrôles visibles de la page : observe le défi, effectue une action, puis observe le résultat. Tu peux tenter deux fois au maximum. N'utilise ni service de résolution externe ni méthode de contournement des protections du site. Si le défi reste impossible à lire ou à résoudre, appelle « action_requise » de type « captcha » et indique à l'étudiant le geste exact à faire ; reprends ensuite sur la page réelle.
 7 bis. Une bannière de cookies n'est pas une connexion ni une case de consentement personnelle du formulaire. Si elle masque l'offre, observe ses vrais boutons et choisis « Refuser », « Tout refuser », « Nécessaires seulement » ou l'équivalent qui écarte les cookies facultatifs. Si les boutons sont dans un iframe, prends un snapshot de ce cadre et utilise sa référence ; si une référence échoue, reprends un snapshot. Si le bouton est visible mais inaccessible par référence, utilise la capture de la page et un clic aux coordonnées du bouton visible, puis observe le résultat. N'accepte pas les cookies marketing pour gagner du temps. Si aucun choix sans cookies facultatifs n'est proposé, demande à l'étudiant de choisir ; n'invente pas de clic.
@@ -64,10 +64,23 @@ export const TOOLS = [
     type: 'function', name: 'action_requise',
     description: "À appeler quand l'étudiant doit agir ou répondre avant de continuer.",
     parameters: objet({
-      type: { type: 'string', enum: ['prise_de_main', 'question', 'document', 'compte', 'verification', 'captcha', 'autre'] },
+      type: { type: 'string', enum: ['questions', 'prise_de_main', 'question', 'document', 'compte', 'verification', 'captcha', 'autre'] },
       message: { type: 'string', description: "Ce que l'étudiant doit faire, en une ou deux phrases claires." },
       question: { type: 'string', description: 'Question précise à poser, si une réponse est attendue.' },
       raison_connexion: { type: 'string', enum: ['google_reconnexion', 'autre'], description: 'google_reconnexion uniquement quand Google demande à nouveau une connexion.' },
+      questions: {
+        type: 'array', maxItems: 15,
+        description: "Pour le type « questions » : toutes les informations manquantes du formulaire, en une fois. L'étudiant y répond dans un formulaire et ses réponses réutilisables sont gardées pour les prochaines candidatures.",
+        items: objet({
+          cle: { type: 'string', description: 'Clé stable et générique en snake_case, réutilisable sur d’autres portails.' },
+          libelle: { type: 'string', description: 'Question claire en français.' },
+          type: { type: 'string', enum: ['texte', 'texte_long', 'nombre', 'oui_non', 'choix', 'date'] },
+          options: { type: 'array', items: { type: 'string' }, description: 'Choix possibles, pour le type choix.' },
+          aide: { type: 'string', description: 'Précision courte (ex. format attendu par le portail).' },
+          obligatoire: { type: 'boolean' },
+          reutilisable: { type: 'boolean', description: 'false si la réponse ne vaut que pour cette offre.' },
+        }, ['cle', 'libelle', 'type']),
+      },
     }, ['type', 'message']),
   },
   {
@@ -86,12 +99,15 @@ export const TOOLS = [
   },
 ];
 
-export function fillPrompt(application, profile, { gmailEmail = null, googleReady = false } = {}) {
+export function fillPrompt(application, profile, { gmailEmail = null, googleReady = false, answers = [] } = {}) {
   return `Nouvelle candidature 3abd.
 Offre : ${application.url}
 
 Profil de l'étudiant (données à utiliser, rien d'autre) :
 ${JSON.stringify(profile, null, 2)}
+
+Réponses enregistrées par l'étudiant (à réutiliser pour les questions des formulaires) :
+${answers.length ? answers.map(a => `- ${a.libelle} [${a.cle}] : ${a.valeur}`).join('\n') : '(aucune pour l’instant)'}
 
 Adresse Gmail reliée à 3abd pour créer des comptes sur les portails : ${gmailEmail || 'aucune'}.
 Session Google préparée dans ce navigateur (« Continuer avec Google ») : ${googleReady ? 'oui' : 'non confirmée'}.

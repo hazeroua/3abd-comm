@@ -92,3 +92,23 @@ export function profileFromForm(data) {
   out.motivation_courte = data.motivation_courte || '';
   return out;
 }
+
+// Un champ de saisie selon le type de la question (formulaire du dossier et « Mes réponses »).
+export function answerInput(q, name, value = '') {
+  const v = safe(value);
+  if (q.type === 'oui_non') return `<select name="${safe(name)}"><option value="">—</option><option value="oui"${value === 'oui' ? ' selected' : ''}>Oui</option><option value="non"${value === 'non' ? ' selected' : ''}>Non</option></select>`;
+  if (q.type === 'choix' && q.options?.length) return `<select name="${safe(name)}"><option value="">—</option>${q.options.map(o => `<option${o === value ? ' selected' : ''}>${safe(o)}</option>`).join('')}</select>`;
+  if (q.type === 'texte_long') return `<textarea name="${safe(name)}" rows="4">${v}</textarea>`;
+  return `<input name="${safe(name)}" type="${q.type === 'nombre' ? 'number' : q.type === 'date' ? 'date' : 'text'}"${q.type === 'nombre' ? ' step="any"' : ''} value="${v}">`;
+}
+
+// « Mes réponses » : ce que l'étudiant a répondu une fois aux questions des formulaires.
+export function renderAnswers(list) {
+  if (!list) return '';
+  const who = { agent: 'l’agent', etudiant: 'toi' };
+  const rows = list.map(a => `<form class="answer-edit-form answer-row" data-cle="${safe(a.cle)}"><div class="answer-label"><strong>${safe(a.libelle)}</strong><span class="muted tiny">${safe(a.cle)} · par ${who[a.by] || '3abd'} le ${new Date(a.updatedAt).toLocaleDateString('fr-FR')}</span></div><div class="field">${answerInput(a, 'valeur', a.valeur)}</div><div class="answer-actions"><button class="btn btn-secondary btn-small" type="submit">Enregistrer</button><button class="btn btn-text btn-small" type="button" data-action="answer-delete" data-cle="${safe(a.cle)}">Supprimer</button></div></form>`).join('');
+  return `<section class="card card-pad answers-card"><h2 class="section-title">Mes réponses aux formulaires</h2>
+  <p class="muted">Ce que tu as répondu une fois (disponibilité, années d’expérience, permis, consentements…). L’agent les réutilise sur chaque portail et ne te repose plus la question. Il peut aussi les mettre à jour quand tu lui donnes une nouvelle info.</p>
+  ${rows || '<p class="muted tiny">Aucune réponse pour l’instant : elles s’ajoutent quand l’agent te pose des questions sur un dossier.</p>'}
+  <details class="answer-add"><summary>Ajouter une réponse</summary><form id="answer-add-form" class="answer-row"><div class="field"><label for="aa-libelle">Question</label><input id="aa-libelle" name="libelle" required placeholder="Ex. : Disponibilité"></div><div class="field"><label for="aa-valeur">Réponse</label><input id="aa-valeur" name="valeur" required placeholder="Ex. : septembre 2027"></div><button class="btn btn-secondary" type="submit">Ajouter</button></form></details></section>`;
+}

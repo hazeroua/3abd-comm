@@ -1,4 +1,4 @@
-import { renderAuth, renderAccount, renderSetup, profileFromForm, renderSearchProfile } from './account.js';
+import { renderAuth, renderAccount, renderSetup, profileFromForm, renderSearchProfile, renderAnswers, answerInput } from './account.js';
 import { mountAdvisor } from './advisor-widget.js';
 
 const appRoot = document.getElementById('app');
@@ -10,7 +10,7 @@ let authState = { error: '', notice: '', email: '' };
 let authToken = null;
 let profileData = null;
 let offersData = null; let pistesData = null; let offersFilter = 'nouvelle';
-let searchProfile = null; let searchHistory = null; let showSearchHistory = false;
+let searchProfile = null; let searchHistory = null; let showSearchHistory = false; let myAnswers = null;
 const runTool = (name, input = {}) => api(`/api/tools/${name}`, { method: 'POST', body: { input } });
 let machine = null; // état de la machine personnelle (navigateur + agent) de l'étudiant
 let mailboxData = null; let portalAccounts = [];
@@ -133,7 +133,7 @@ function render() {
   else if (view === 'offers') appRoot.innerHTML = offersData ? renderOffers() : skeleton();
   else if (view === 'machine') appRoot.innerHTML = renderMachine();
   else if (view === 'mailbox') appRoot.innerHTML = renderMailbox();
-  else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData, renderSearchProfile(searchProfile, searchHistory, showSearchHistory)) : skeleton();
+  else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData, renderAnswers(myAnswers) + renderSearchProfile(searchProfile, searchHistory, showSearchHistory)) : skeleton();
   else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
   else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action', 'cv'].includes(i.status)));
   else if (view === 'cvs') appRoot.innerHTML = renderCvs();
@@ -445,6 +445,10 @@ function renderApplication(item) {
     if (a.type === 'prise_de_main') {
       return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>L’agent te demande de prendre la main</strong>${safe(a.message)}</div><p class="lead" style="margin-bottom:16px">Tu pilotes son navigateur depuis ici. Ce que tu tapes va directement dans la page, sans passer par l’IA : c’est le bon moment pour un mot de passe ou un CAPTCHA.</p><div class="button-row"><button class="btn btn-primary" data-action="take">🖐 Prendre la main</button></div><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
     }
+    if (a.type === 'questions' && a.questions?.length) {
+      const fields = a.questions.map(q => `<div class="field question-field"><label>${safe(q.libelle)}${q.obligatoire ? ' <span class="req">*</span>' : ''}</label>${answerInput(q, `q:${q.cle}`, q.valeur || '')}${q.aide ? `<span class="field-help">${safe(q.aide)}</span>` : ''}${q.reutilisable ? `<label class="check-line"><input type="checkbox" name="r:${safe(q.cle)}" checked> Retenir pour mes prochaines candidatures</label>` : '<span class="field-help">Propre à cette offre : pas retenu.</span>'}</div>`).join('');
+      return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>Le formulaire demande des informations que l’agent n’a pas</strong>${safe(a.message)}</div><form id="questions-form">${fields}<details class="answer-details"><summary>Ajouter une précision pour l’agent</summary><div class="field"><textarea name="note" rows="3" placeholder="Ex. : coche aussi la case newsletter."></textarea></div></details><p class="field-help">Tes réponses sont gardées dans Mon compte › « Mes réponses ». Jamais de mot de passe ici.</p><div class="button-row"><button class="btn btn-primary" type="submit">Envoyer et reprendre →</button><button class="btn btn-outline" type="button" data-action="take">🖐 Prendre la main</button></div></form><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
+    }
     return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><div class="alert"><strong>L’agent a besoin de toi${a.type ? ` · ${safe(a.type)}` : ''}</strong>${safe(a.message)}</div>${a.question ? `<p class="lead" style="margin-bottom:16px">${safe(a.question)}</p>` : ''}<form id="answer-form"><div class="field"><label for="answer">Ta réponse à l’agent</label><textarea id="answer" name="text" required placeholder="Ex. : utilise la disponibilité « septembre 2027 »."></textarea><span class="field-help">Ne mets jamais de mot de passe ici : la gestion sécurisée des comptes arrive avec le ticket #18.</span></div><div class="button-row"><button class="btn btn-primary" type="submit">Envoyer la réponse et reprendre →</button><button class="btn btn-outline" type="button" data-action="take">🖐 Prendre la main</button></div></form><h2 class="section-title" style="margin-top:24px">Journal</h2>${timeline(item)}</section></div>`;
   }
   if (item.status === 'control') return renderControl(item, head);
@@ -482,7 +486,7 @@ async function go(next, id) {
     if (view === 'account' || view === 'new') {
       const [nextMe, nextProfile] = await Promise.all([api('/api/auth/me', { silent: true }), api('/api/account/profile')]);
       me = nextMe; csrf = me.csrf; profileData = nextProfile.profile;
-      if (view === 'account') { searchProfile = await runTool('recherche_profil_lire'); searchHistory = showSearchHistory ? await runTool('recherche_profil_historique') : null; }
+      if (view === 'account') { myAnswers = await runTool('reponses_lister').catch(() => null); searchProfile = await runTool('recherche_profil_lire'); searchHistory = showSearchHistory ? await runTool('recherche_profil_historique') : null; }
     }
     const [nextList, nextCurrent, nextCvs, nextPhoto, nextLetters, nextCredits, nextModels] = await Promise.all([
       api('/api/applications'),
@@ -654,6 +658,10 @@ document.addEventListener('click', async event => {
     } catch (error) { restore(); fail(error); }
     return;
   }
+  if (action === 'answer-delete') {
+    try { await runTool('reponse_supprimer', { cle: button.dataset.cle }); myAnswers = await runTool('reponses_lister'); toast('Réponse supprimée : l’agent reposera la question.'); render(); } catch (error) { fail(error); }
+    return;
+  }
   if (action === 'sp-history') { showSearchHistory = !showSearchHistory; searchHistory = showSearchHistory ? await runTool('recherche_profil_historique') : null; return render(); }
   if (action === 'sp-restore') {
     const restore = busy(button, 'Retour…');
@@ -731,7 +739,7 @@ document.addEventListener('change', event => {
 const SUBMIT_LABELS = {
   'signin-form': 'Connexion…', 'signup-form': 'Création du compte…', 'forgot-form': 'Envoi…', 'reset-form': 'Enregistrement…',
   'profile-form': 'Enregistrement…', 'sp-form': 'Rédaction par l’IA…', 'password-form': 'Changement…', 'delete-form': 'Suppression…', 'offer-form': 'Lancement de l’agent…', 'cv-upload-form': 'Lecture du CV par l’IA…', 'cv-elsewhere-form': 'Lecture et réévaluation…',
-  'cv-text-form': 'Mise en page…', 'photo-upload-form': 'Préparation de la photo…', 'release-form': 'L’agent reprend…', 'answer-form': 'Envoi de ta réponse…', 'type-form': 'Saisie…',
+  'cv-text-form': 'Mise en page…', 'photo-upload-form': 'Préparation de la photo…', 'release-form': 'L’agent reprend…', 'answer-form': 'Envoi de ta réponse…', 'questions-form': 'Envoi de tes réponses…', 'answer-add-form': 'Ajout…', 'type-form': 'Saisie…',
   'letter-example-form': 'Enregistrement…', 'letter-generate-form': 'Rédaction…', 'letter-feedback-form': 'Analyse du retour…', 'letter-prompt-form': 'Enregistrement…',
 };
 
@@ -813,6 +821,21 @@ document.addEventListener('submit', async event => {
       current = await api(`/api/applications/${currentId}/control`, { method: 'POST', body: { op: 'release', note: data.note } });
       toast('Tu as rendu la main : l’agent reprend.'); return go('application');
     }
+    if (form.id === 'questions-form') {
+      const values = {}; const remember = {};
+      for (const q of current.action?.questions || []) { values[q.cle] = data[`q:${q.cle}`] || ''; if (q.reutilisable) remember[q.cle] = data[`r:${q.cle}`] === 'on'; }
+      current = await runTool('dossier_repondre_questions', { dossierId: currentId, reponses: values, retenir: remember, ...(data.note ? { note: data.note } : {}) });
+      toast('Réponses transmises : l’agent reprend.'); return go('application');
+    }
+    if (form.classList.contains('answer-edit-form')) {
+      const a = (myAnswers || []).find(x => x.cle === form.dataset.cle);
+      await runTool('reponse_definir', { cle: a.cle, libelle: a.libelle, type: a.type, ...(a.options ? { options: a.options } : {}), valeur: String(data.valeur || '') });
+      myAnswers = await runTool('reponses_lister'); toast('Réponse enregistrée.'); return render();
+    }
+    if (form.id === 'answer-add-form') {
+      await runTool('reponse_definir', { cle: data.libelle, libelle: data.libelle, valeur: data.valeur });
+      myAnswers = await runTool('reponses_lister'); toast('Réponse ajoutée.'); return render();
+    }
     if (form.id === 'answer-form') {
       current = await api(`/api/applications/${currentId}/answer`, { method: 'POST', body: { text: data.text } });
       toast('Réponse transmise : l’agent reprend.'); return go('application');
@@ -865,9 +888,11 @@ function connectStream() {
       const before = current?.status;
       // Saisie en cours ou prise de main : on ne redessine pas. Un simple clic sur l'écran de l'agent (vue seule) ne bloque rien.
       const focused = document.activeElement;
-      const typing = focused && (['TEXTAREA', 'INPUT'].includes(focused.tagName) || (focused.tagName === 'IFRAME' && !focused.classList.contains('vnc-frame')));
+      const typing = focused && (['TEXTAREA', 'INPUT', 'SELECT'].includes(focused.tagName) || (focused.tagName === 'IFRAME' && !focused.classList.contains('vnc-frame')));
       try { const before = list; await Promise.all([refreshList(), refreshCredits()]); if (before.length || lastStatus.size) announceChanges(list); else list.forEach(i => lastStatus.set(i.id, i.status)); if (view === 'application' && id === currentId) await refreshCurrent(); } catch { return; }
-      const keepFrame = vnc && view === 'application' && id === currentId && before === current?.status && document.querySelector('iframe.vnc-frame, iframe.vnc-frame-full');
+      // Formulaire de questions en cours de remplissage : on garde la saisie tant que le dossier attend toujours.
+      const keepForm = view === 'application' && id === currentId && before === current?.status && document.getElementById('questions-form');
+      const keepFrame = keepForm || (vnc && view === 'application' && id === currentId && before === current?.status && document.querySelector('iframe.vnc-frame, iframe.vnc-frame-full'));
       if (keepFrame) { document.querySelectorAll('.timeline-slot').forEach(slot => { slot.outerHTML = timeline(current); }); }
       else if (!typing) render(); else { const badge = document.getElementById('review-count'); if (badge) { const c = list.filter(i => ['review', 'action'].includes(i.status)).length; badge.textContent = c; badge.hidden = !c; } }
     }, 250);
