@@ -652,11 +652,10 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
 
   // Pendant une prise de main, l'image du navigateur se rafraîchit aussi.
   // Étapes faites par l'étudiant dans son navigateur (CAPTCHA, connexion, vérification) : dès que la page
-  // change et reste stable, l'agent reprend seul, sans attendre « Rendre la main ». L'agent ne contourne
-  // jamais ces étapes : il attend que l'étudiant les fasse.
+  // change et reste stable, l'agent reprend seul, sans attendre « Rendre la main ».
   const HUMAN_STEPS = new Set(['captcha', 'prise_de_main', 'verification', 'compte']);
   const watched = new Map(); // id -> { baseline, last, stable }
-  const AUTO_RESUME = "La page du navigateur a changé depuis ta demande : l'étudiant a sans doute fait l'étape demandée. Observe la page actuelle. Si l'étape est franchie, continue la candidature là où tu en étais. Sinon, appelle de nouveau action_requise en disant précisément ce qui manque. Ne cherche jamais à contourner un CAPTCHA.";
+  const AUTO_RESUME = "La page du navigateur a changé depuis ta demande : l'étudiant a sans doute fait l'étape demandée. Observe la page actuelle. Si l'étape est franchie, continue la candidature là où tu en étais. Sinon, appelle de nouveau action_requise en disant précisément ce qui manque. Pour un CAPTCHA, utilise seulement les contrôles visibles, sans contournement technique.";
   let watching = false;
   const humanTimer = setInterval(async () => {
     if (watching || !browserFiles?.enabled || !browserFiles.pagesSignature) return;
