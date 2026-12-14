@@ -18,7 +18,7 @@ import { createTenants, tenantContext, currentTenant } from './lib/tenants.mjs';
 import { createAccounts } from './lib/accounts.mjs';
 import { createAdmin } from './lib/admin.mjs';
 import { send, readJson, security } from './lib/http.mjs';
-import { hashPassword, normalizeEmail, normalizeLogin, createSealer } from './lib/auth.mjs';
+import { hashPassword, verifyPassword, normalizeEmail, normalizeLogin, createSealer, createRateLimiter } from './lib/auth.mjs';
 import { createRailway } from './lib/railway.mjs';
 import { createCells } from './lib/cells.mjs';
 import { publicView, cvView } from './lib/views.mjs';
@@ -62,7 +62,9 @@ function machineIdle(userId) {
   if (!tenant) return true;
   return !tenant.lane.busy && !tenant.lane.queue.length && !tenant.store.all().some(item => ['running', 'sending', 'control'].includes(item.status));
 }
-const cells = createCells({ db, railway, sealer: createSealer(env.SECRETS_KEY || env.SESSION_SECRET || 'dev-local-uniquement'), env, makeGateway, makeBrowserFiles, isIdle: machineIdle });
+const sealer = createSealer(env.SECRETS_KEY || env.SESSION_SECRET || 'dev-local-uniquement');
+const portalRevealLimit = createRateLimiter({ limit: 5, windowMs: 15 * 60_000 });
+const cells = createCells({ db, railway, sealer, env, makeGateway, makeBrowserFiles, isIdle: machineIdle });
 const providerKeys = { anthropic: env.ANTHROPIC_API_KEY, openai: env.OPENAI_API_KEY, deepseek: env.DEEPSEEK_API_KEY, qwen: env.QWEN_API_KEY };
 const browserRefs = { anthropic: env.CELL_ANTHROPIC_KEY_REF || env.ANTHROPIC_API_KEY, openai: env.CELL_OPENAI_KEY_REF, deepseek: env.CELL_DEEPSEEK_KEY_REF, qwen: env.CELL_QWEN_KEY_REF };
 const modelAvailable = (stage, id) => {
@@ -79,7 +81,9 @@ const toolDeps = { cvService, cells, quote, CREDIT_PRICE, AGENT_LOCKED, llm, web
 // Agent conseiller : conversation (bulle du dashboard, bientôt Telegram), outils, veille d'offres.
 let advisor = null;
 defineAdvisorTools(tools, () => advisor);
-const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, modelAvailable, autoSubmit: env.AUTO_SUBMIT !== '0', captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
+const tenants = createTenants({ dataDir, makeGateway, makeBrowserFiles, cells, llm, cvService, sealer,
+  googleOAuth: { clientId: env.GOOGLE_OAUTH_CLIENT_ID, clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET, redirectUri: env.GOOGLE_OAUTH_REDIRECT_URI },
+  modelAvailable, autoSubmit: env.AUTO_SUBMIT !== '0', captureEveryMs: Number(env.CAPTURE_EVERY_MS || 1500), resizeOnControl: !env.BROWSER_VNC_URL && !railway.enabled });
 const accounts = createAccounts({ db, mailer, tenants, cells, env, welcomeCredits, welcomeCap });
 const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCredits, welcomeCap });
 advisor = createAdvisor({ tools, deps: toolDeps, getUser: id => db.userById(id), env,
@@ -264,6 +268,28 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
     return send(response, 200, { gateway: gatewayState, machine, busy: orchestrator.isBusy(), queue: orchestrator.queueLength() });
   }
   if (path === '/api/machine' && request.method === 'GET') return send(response, 200, { ...await cells.state(user), google: tenant.googleSession() });
+  if (path === '/api/mailbox' && request.method === 'GET') return send(response, 200, tenant.mailbox.status());
+  if (path === '/api/mailbox/connect' && request.method === 'POST') return send(response, 200, { url: tenant.mailbox.begin() });
+  if (path === '/api/mailbox/callback' && request.method === 'GET') {
+    let result = 'connected';
+    if (url.searchParams.get('error')) result = 'cancelled';
+    else {
+      try { await tenant.mailbox.complete(url.searchParams.get('state'), url.searchParams.get('code')); }
+      catch (error) { console.log(`3abd Gmail : autorisation impossible (${error.message})`); result = 'failed'; }
+    }
+    response.writeHead(303, { location: `/?gmail=${result}`, ...security }); response.end(); return;
+  }
+  if (path === '/api/mailbox/disconnect' && request.method === 'POST') { tenant.mailbox.disconnect(); return send(response, 200, tenant.mailbox.status()); }
+  if (path === '/api/portal-accounts' && request.method === 'GET') return send(response, 200, tenant.portalAccounts.list());
+  const portalAccountMatch = path.match(/^\/api\/portal-accounts\/([\w-]+)(?:\/(reveal))?$/);
+  if (portalAccountMatch && request.method === 'DELETE' && !portalAccountMatch[2]) return send(response, 200, { removed: tenant.portalAccounts.remove(portalAccountMatch[1]) });
+  if (portalAccountMatch && request.method === 'POST' && portalAccountMatch[2] === 'reveal') {
+    if (!portalRevealLimit.check(user.id).allowed) return send(response, 429, { error: 'Trop de tentatives. Réessaie dans quelques minutes.' });
+    const body = await readJson(request, 3000);
+    if (!await verifyPassword(user.passwordHash, String(body.password || ''))) { portalRevealLimit.hit(user.id); return send(response, 403, { error: 'Mot de passe 3abd incorrect.' }); }
+    portalRevealLimit.reset(user.id);
+    return send(response, 200, { password: tenant.portalAccounts.password(portalAccountMatch[1]) }, { 'cache-control': 'no-store' });
+  }
   if (path === '/api/machine/wake' && request.method === 'POST') {
     if (!user.agentEnabled) return send(response, 403, { error: AGENT_LOCKED, code: 'AGENT_LOCKED' });
     if (!tenant.rt) return send(response, 409, { error: 'Ta machine est en cours de préparation. Réessaie dans quelques minutes.' });

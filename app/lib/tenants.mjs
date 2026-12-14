@@ -11,6 +11,8 @@ import { createPhotoService } from './photo.mjs';
 import { createLetterService } from './letters.mjs';
 import { createSearchProfile } from './search-profile.mjs';
 import { createOffers, createPistes } from './offers.mjs';
+import { createMailbox } from './mailbox.mjs';
+import { createPortalAccounts } from './portal-accounts.mjs';
 import { defaultSettings, MODELS, quote } from './models.mjs';
 
 export const PROFILE_FIELDS = ['prenom', 'nom', 'email', 'telephone', 'ville', 'formation', 'recherche', 'disponibilite', 'mobilite', 'langues', 'competences', 'experiences', 'motivation_courte'];
@@ -32,7 +34,7 @@ export function cleanProfile(input = {}) {
 }
 export const profileComplete = profile => REQUIRED.every(field => String(profile?.[field] || '').trim());
 
-export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = null, llm, cvService, modelAvailable = () => true, autoSubmit = true, captureEveryMs, resizeOnControl, log = console.log }) {
+export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = null, llm, cvService, sealer, googleOAuth = {}, modelAvailable = () => true, autoSubmit = true, captureEveryMs, resizeOnControl, log = console.log }) {
   const root = join(dataDir, 'users');
   mkdirSync(root, { recursive: true });
   const cache = new Map();
@@ -54,6 +56,8 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
     const profileFile = join(dir, 'profile.json');
     const readProfile = () => { try { return JSON.parse(readFileSync(profileFile, 'utf8')); } catch { return cleanProfile({}); } };
     const tenant = { userId, dir, store, credits, rt: null, lane: createLane() };
+    tenant.mailbox = createMailbox({ dir, sealer, ...googleOAuth });
+    tenant.portalAccounts = createPortalAccounts({ dir, sealer });
     const modelsFile = join(dir, 'models.json');
     let choices = defaultSettings();
     try { choices = { ...choices, ...JSON.parse(readFileSync(modelsFile, 'utf8')) }; } catch { /* nouveaux comptes */ }
@@ -99,7 +103,8 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
     tenant.photoService = createPhotoService(dir);
     tenant.letterService = createLetterService({ store, llm });
     tenant.orchestrator = createOrchestrator({
-      store, gateway, profile: readProfile, googleSession: tenant.googleSession, saveGoogleSession: tenant.saveGoogleSession, cvService, browserFiles, photoService: tenant.photoService, credits, modelSettings: tenant.modelSettings,
+      store, gateway, profile: readProfile, googleSession: tenant.googleSession, saveGoogleSession: tenant.saveGoogleSession, mailbox: tenant.mailbox, portalAccounts: tenant.portalAccounts,
+      cvService, browserFiles, photoService: tenant.photoService, credits, modelSettings: tenant.modelSettings,
       autoSubmit, captureEveryMs, resizeOnControl, lane: tenant.lane, log,
       // Avant chaque travail de l'agent : on réveille la machine de l'étudiant si elle dort.
       runInContext: (work, run = {}) => tenantContext.run(tenant, async () => {

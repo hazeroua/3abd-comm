@@ -45,7 +45,7 @@ export function renderSetup(me) {
     ['cv', 'Ajouter un CV', 'L’agent choisit ou adapte le bon CV pour chaque offre.', 'cvs'],
     ['letter', 'Préparer une lettre', 'Un exemple ou une première lettre pour ton style.', 'letters'],
   ];
-  if (me.user.agentEnabled) steps.push(['google', 'Connecter Google à ta machine', 'Une connexion dans le navigateur de l’agent, réutilisée sur les portails compatibles.', 'machine']);
+  if (me.user.agentEnabled) steps.push(['google', 'Connecter Gmail à 3abd', 'L’agent pourra confirmer les comptes créés pour tes candidatures.', 'mailbox']);
   const done = steps.filter(([key]) => me.setup[key]).length;
   if (done === steps.length) return '';
   return `<section class="card card-pad setup-card"><div class="setup-head"><h2 class="section-title">Pour bien démarrer</h2><span class="muted tiny">${done}/${steps.length} étapes</span></div><div class="setup-bar"><span style="width:${Math.round(done / steps.length * 100)}%"></span></div>

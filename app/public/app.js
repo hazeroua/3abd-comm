@@ -13,6 +13,7 @@ let offersData = null; let pistesData = null; let offersFilter = 'nouvelle';
 let searchProfile = null; let searchHistory = null; let showSearchHistory = false;
 const runTool = (name, input = {}) => api(`/api/tools/${name}`, { method: 'POST', body: { input } });
 let machine = null; // état de la machine personnelle (navigateur + agent) de l'étudiant
+let mailboxData = null; let portalAccounts = [];
 let machinePoll = null;
 let view = 'new';
 let currentId = null;
@@ -131,6 +132,7 @@ function render() {
   if (view === 'new') appRoot.innerHTML = renderNew();
   else if (view === 'offers') appRoot.innerHTML = offersData ? renderOffers() : skeleton();
   else if (view === 'machine') appRoot.innerHTML = renderMachine();
+  else if (view === 'mailbox') appRoot.innerHTML = renderMailbox();
   else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData, renderSearchProfile(searchProfile, searchHistory, showSearchHistory)) : skeleton();
   else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
   else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action', 'cv'].includes(i.status)));
@@ -160,6 +162,17 @@ function updateIdentity() {
   const note = document.getElementById('sidebar-note');
   if (note) note.textContent = me.user.agentEnabled ? 'Une offre lancée peut être envoyée automatiquement.' : 'Agent bientôt disponible pour ton compte. Prépare déjà ton profil, tes CV et tes lettres.';
 }
+
+function renderMailbox() {
+  const box = mailboxData || { configured: false, connected: false };
+  return `${heading('CONFIGURATION', 'E-mail et accès', 'Connecte Gmail une fois. 3abd pourra confirmer les comptes que l’agent crée sur les portails de candidature.')}
+  <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Gmail</h2>
+  ${box.connected ? `<p class="lead">Connecté : <strong>${safe(box.email)}</strong></p><p class="muted tiny">Google autorise la lecture de toute ta boîte Gmail ; 3abd ne recherche que les messages récents de confirmation. Cette connexion ne connecte pas automatiquement le navigateur aux sites.</p><button class="btn btn-outline" data-action="mailbox-disconnect">Déconnecter Gmail</button>`
+    : `<p class="muted">Google accordera à 3abd un accès en lecture à toute ta boîte Gmail. 3abd recherche uniquement les e-mails récents de confirmation des portails.</p>${box.configured ? '<button class="btn btn-primary" data-action="mailbox-connect">Connecter Gmail</button>' : '<div class="alert alert-info">La connexion Gmail doit encore être configurée par l’équipe 3abd.</div>'}`}
+  </section><section class="card card-pad"><h2 class="section-title">Comptes des portails</h2><p class="muted tiny">3abd génère un mot de passe unique par site. L’agent le saisit sans le lire. Tu peux consulter ou supprimer un accès ici.</p>
+  ${portalAccounts.length ? portalAccounts.map(account => `<div class="account-row"><strong>${safe(account.host)}</strong><p class="muted tiny">${safe(account.email)} · ${account.status === 'confirmed' ? 'adresse confirmée' : account.status === 'registered' ? 'compte créé' : 'préparé'}</p><div class="button-row"><button class="btn btn-outline" data-action="portal-reveal" data-id="${safe(account.id)}">Voir le mot de passe</button><button class="btn btn-outline" data-action="portal-delete" data-id="${safe(account.id)}">Supprimer</button></div><input class="portal-secret" data-secret="${safe(account.id)}" type="password" readonly hidden autocomplete="off"></div>`).join('') : '<p class="muted">Aucun compte créé pour le moment.</p>'}
+  </section></div>`;
+}
 // ——— Offres trouvées par l'agent et pistes de recherche ———
 const OFFER_STATUS = { nouvelle: ['Nouvelle', 'pill-review'], proposee: ['Proposée', 'pill-action'], postulee: ['Postulée', 'pill-confirm'], ecartee: ['Écartée', 'pill-failed'], refusee: ['Refusée', 'pill-failed'] };
 async function loadOffers() {
@@ -187,27 +200,25 @@ function renderOffers() {
 // ——— Ma machine : le navigateur personnel de l'étudiant (connexion Google, portails) ———
 function renderMachine() {
   const m = machine;
-  const intro = `${heading('MA MACHINE', 'Ton navigateur, à toi seul.', 'L’agent travaille sur une machine qui t’est réservée. Son navigateur garde tes connexions pour les candidatures suivantes. Aucun autre étudiant n’y a accès.')}`;
+  const intro = `${heading('MA MACHINE', 'Ton navigateur, à toi seul.', 'L’agent travaille sur une machine qui t’est réservée. Les portails peuvent conserver leur connexion entre deux candidatures. Aucun autre étudiant n’y a accès.')}`;
   if (!m) return intro + skeleton();
   if (!me?.user.agentEnabled || m.status === 'none') return `${intro}<section class="card card-pad"><div class="alert alert-info"><strong>Pas encore de machine</strong>Ta machine est créée quand l’agent s’ouvre pour ton compte. Prépare ton profil, tes CV et tes lettres en attendant.</div></section>`;
   if (['creating', 'starting'].includes(m.status)) return `${intro}<section class="card card-pad"><h2 class="section-title"><span class="spinner"></span> Ta machine se prépare</h2><p class="muted">La première installation prend 5 à 10 minutes. Cette page se met à jour toute seule.</p></section>`;
   if (m.status === 'error') return `${intro}<section class="card card-pad"><div class="alert alert-error"><strong>La préparation de ta machine a échoué</strong>L’équipe 3abd la relance depuis son cockpit. Tes données ne sont pas touchées.</div></section>`;
   const awake = m.awake || m.shared;
-  const google = m.google || { ready: false };
   return `${intro}<div class="grid-2"><section class="card card-pad"><h2 class="section-title">${awake ? '● Allumée' : '○ En veille'}</h2>
     <p class="muted">${awake ? 'Ta machine est prête.' : 'Elle s’éteint après 30 minutes sans activité pour ne rien coûter. Elle redémarre en une à deux minutes.'}</p>
     <div class="button-row"><button class="btn btn-primary" data-action="open-machine">${awake ? 'Ouvrir mon navigateur' : 'Démarrer et ouvrir mon navigateur'}</button></div></section>
-    <aside class="card side-card"><h3>Google pour les candidatures</h3><span class="pill ${google.ready ? 'pill-confirm' : 'pill-action'}">${google.ready ? 'Session vérifiée' : google.uncertain ? 'À vérifier' : 'À connecter'}</span>${google.checkedAt ? `<p class="muted tiny">Dernière vérification : ${new Date(google.checkedAt).toLocaleString('fr-FR')}</p>` : ''}<p class="muted tiny">${google.ready ? 'L’agent pourra utiliser « Continuer avec Google » sur les sites compatibles.' : 'Connecte-toi une fois dans ce navigateur pour utiliser « Continuer avec Google » sur les sites compatibles.'}</p><div class="mini-step"><span class="step-number">1</span><span>Ouvre Google dans ta machine et connecte-toi toi-même.</span></div><div class="mini-step"><span class="step-number">2</span><span>Valide ici la vérification. Saisis ton mot de passe et tes codes dans la fenêtre de la VM, jamais dans le chat de l’agent.</span></div><div class="mini-step"><span class="step-number">3</span><span>L’agent réutilise cette session tant qu’elle reste valable.</span></div><div class="button-row"><button class="btn btn-secondary" type="button" data-action="google-connect">${google.ready ? 'Gérer ma connexion Google' : 'Connecter Google'}</button><button class="btn btn-outline" type="button" data-action="google-check" ${awake ? '' : 'disabled'}>Vérifier la session</button></div><p class="footnote">Google ou un portail peut demander une nouvelle vérification plus tard. Dans ce cas, l’agent te rend la main. Un compte Google dédié aux candidatures est conseillé.</p></aside></div>
-    <div class="vnc-modal" id="machine-modal" role="dialog" aria-modal="true" aria-label="Mon navigateur" hidden><div class="vnc-modal-bar"><div><strong>Mon navigateur</strong><span class="muted tiny"> · saisis toi-même ton mot de passe et les éventuels codes Google</span></div><div class="button-row"><button class="btn btn-secondary" type="button" data-action="google-check">J’ai terminé · Vérifier</button><button class="btn btn-primary" type="button" data-action="close-machine">Fermer</button></div></div><div id="machine-frame-slot"></div></div>`;
+    <aside class="card side-card"><h3>E-mail et accès</h3><p class="muted tiny">Connecte Gmail dans 3abd pour que l’agent puisse confirmer les comptes créés sur les portails. Les mots de passe sont conservés dans ton coffre.</p><button class="btn btn-secondary" type="button" data-nav="mailbox">Gérer mes accès</button></aside></div>
+    <div class="vnc-modal" id="machine-modal" role="dialog" aria-modal="true" aria-label="Mon navigateur" hidden><div class="vnc-modal-bar"><div><strong>Mon navigateur</strong><span class="muted tiny"> · tu peux intervenir si un portail demande une vérification personnelle</span></div><div class="button-row"><button class="btn btn-primary" type="button" data-action="close-machine">Fermer</button></div></div><div id="machine-frame-slot"></div></div>`;
 }
-async function openMachine(button, google = false) {
+async function openMachine(button) {
   const restore = busy(button, machine?.awake || machine?.shared ? 'Ouverture…' : 'Démarrage de ta machine…');
   try {
     machine = await api('/api/machine/wake', { method: 'POST' });
     const end = Date.now() + 7 * 60_000;
     while (!(machine.awake || machine.shared) && Date.now() < end) { await new Promise(r => setTimeout(r, 4000)); machine = await api('/api/machine', { silent: true }); }
     if (!(machine.awake || machine.shared)) throw new Error('Ta machine met trop de temps à démarrer. Réessaie dans quelques minutes.');
-    if (google) await api('/api/machine/google/open', { method: 'POST' });
     restore(); render();
     document.getElementById('machine-frame-slot').innerHTML = `<iframe class="vnc-frame-full" title="Mon navigateur" src="${vncSrc(false)}" allow="clipboard-read; clipboard-write"></iframe>`;
     document.getElementById('machine-modal').hidden = false;
@@ -464,6 +475,7 @@ async function go(next, id) {
   window.scrollTo(0, 0);
   try {
     if (view === 'machine') { machine = await api('/api/machine'); scheduleMachinePoll(); }
+    if (view === 'mailbox') [mailboxData, portalAccounts] = await Promise.all([api('/api/mailbox'), api('/api/portal-accounts')]);
     if (view === 'offers') await loadOffers();
     if (view === 'account' || view === 'new') {
       const [nextMe, nextProfile] = await Promise.all([api('/api/auth/me', { silent: true }), api('/api/account/profile')]);
@@ -585,6 +597,32 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const action = button.dataset.action;
+  if (action === 'mailbox-connect') {
+    try { const result = await api('/api/mailbox/connect', { method: 'POST' }); location.assign(result.url); }
+    catch (error) { fail(error); }
+    return;
+  }
+  if (action === 'mailbox-disconnect') {
+    if (!confirm('Déconnecter Gmail de 3abd ? Les comptes portail enregistrés restent dans ton coffre.')) return;
+    try { mailboxData = await api('/api/mailbox/disconnect', { method: 'POST' }); me = await api('/api/auth/me'); csrf = me.csrf; toast('Gmail déconnecté de 3abd.'); render(); }
+    catch (error) { fail(error); }
+    return;
+  }
+  if (action === 'portal-delete') {
+    if (!confirm('Supprimer ce mot de passe enregistré ? Cette action ne supprime pas le compte sur le portail.')) return;
+    try { await api(`/api/portal-accounts/${button.dataset.id}`, { method: 'DELETE' }); return go('mailbox'); }
+    catch (error) { fail(error); return; }
+  }
+  if (action === 'portal-reveal') {
+    const password = prompt('Saisis ton mot de passe 3abd pour afficher cet accès.');
+    if (!password) return;
+    try {
+      const result = await api(`/api/portal-accounts/${button.dataset.id}/reveal`, { method: 'POST', body: { password } });
+      const field = document.querySelector(`[data-secret="${button.dataset.id}"]`);
+      if (field) { field.value = result.password; field.hidden = false; field.type = 'text'; setTimeout(() => { field.value = ''; field.hidden = true; }, 20000); }
+    } catch (error) { fail(error); }
+    return;
+  }
   if (action === 'enable-alerts') {
     try {
       const permission = await Notification.requestPermission();
@@ -622,21 +660,7 @@ document.addEventListener('click', async event => {
     return;
   }
   if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; toast('Lien du formulaire de test ajouté.', 'info', 2500); return; }
-  if (action === 'open-machine') return openMachine(button, !machine?.google?.ready);
-  if (action === 'google-connect') return openMachine(button, true);
-  if (action === 'google-check') {
-    const restore = busy(button, 'Vérification…');
-    const slot = document.getElementById('machine-frame-slot'); if (slot) slot.innerHTML = '';
-    const modal = document.getElementById('machine-modal'); if (modal) modal.hidden = true;
-    try {
-      const state = await api('/api/machine/google/check', { method: 'POST', timeout: 30000 });
-      machine = await api('/api/machine');
-      me = await api('/api/auth/me'); csrf = me.csrf;
-      toast(state.ready ? 'Connexion Google vérifiée sur ta machine.' : state.uncertain ? 'Vérification non concluante. Réessaie dans quelques instants.' : 'Google ne semble pas encore connecté dans ta machine.', state.ready ? 'success' : 'info');
-      render();
-    } catch (error) { restore(); fail(error); }
-    return;
-  }
+  if (action === 'open-machine') return openMachine(button);
   if (action === 'close-machine') { document.getElementById('machine-frame-slot').innerHTML = ''; document.getElementById('machine-modal').hidden = true; return; }
   if (action === 'hide-modal') { const m = document.getElementById('vnc-modal'); if (m) m.hidden = true; return; }
   if (action === 'open-modal') { const m = document.getElementById('vnc-modal'); if (m) m.hidden = false; return; }
@@ -943,4 +967,9 @@ async function enter() {
   if (location.pathname === '/reinitialiser' && token) { authToken = token; history.replaceState(null, '', '/reinitialiser'); return showAuth('reset'); }
   try { await refreshMe(); } catch { if (!authScreen) showAuth(location.pathname === '/inscription' ? 'signup' : 'login'); return; }
   await enter();
+  const gmailResult = new URLSearchParams(location.search).get('gmail');
+  if (gmailResult) {
+    history.replaceState(null, '', '/'); await go('mailbox');
+    toast(gmailResult === 'connected' ? 'Gmail connecté à 3abd.' : gmailResult === 'cancelled' ? 'Connexion Gmail annulée.' : 'Connexion Gmail impossible. Réessaie depuis cette page.', gmailResult === 'connected' ? 'success' : 'error');
+  }
 })();

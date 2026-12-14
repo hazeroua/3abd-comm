@@ -111,7 +111,7 @@ export function createAccounts({ db, mailer, tenants, cells = null, env, welcome
     return {
       ok: true, csrf: session.csrf,
       user: { email: user.email, verified: Boolean(user.emailVerifiedAt), agentEnabled: user.agentEnabled, createdAt: user.createdAt, demo: user.isDemo },
-      setup: tenant ? { profile: profileComplete(profile), cv: tenant.store.cvs().length > 0, letter: tenant.store.letterExamples().length > 0 || tenant.store.letters().length > 0, google: tenant.googleSession().ready } : null,
+      setup: tenant ? { profile: profileComplete(profile), cv: tenant.store.cvs().length > 0, letter: tenant.store.letterExamples().length > 0 || tenant.store.letters().length > 0, google: tenant.mailbox.status().connected } : null,
       emailService: mailer.configured,
     };
   }

@@ -192,6 +192,7 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     const pages = list.filter(t => t.type === 'page' && !/^(devtools|chrome|about):/.test(t.url));
     return pages.find(t => pageUrl && t.url === pageUrl) || pages[0] || null;
   }
+  async function hasPage(pageUrl) { return Boolean(pageUrl && (await pickPage(pageUrl))?.url === pageUrl); }
 
   // Dépose le fichier (chemin sur la machine du Chrome) dans le meilleur champ fichier de la page.
   async function attach({ path, pageUrl, hint }) {
@@ -219,5 +220,22 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
     } finally { cdp.close(); }
   }
 
-  return { enabled, upload, attach, openGoogle, checkGoogle, googleIntervention, basicGoogleConsent, pagesSignature, readPage };
+  // Le mot de passe reste côté serveur : il n'entre jamais dans le prompt du modèle.
+  async function fillPassword({ pageUrl, password, index = 0 }) {
+    if (!Number.isSafeInteger(index) || index < 0 || index > 2) throw new Error('Champ de mot de passe invalide.');
+    const target = await pickPage(pageUrl);
+    if (!target || target.url !== pageUrl) throw new Error('La page du portail a changé. Observe-la à nouveau.');
+    const cdp = cdpSession(target.webSocketDebuggerUrl);
+    try {
+      const expression = `(() => { const fields = [...document.querySelectorAll('input[type=password]')].filter(x => !x.disabled && x.getClientRects().length); const field = fields[${index}]; if (!field) return false; field.focus(); field.select(); return document.activeElement === field; })()`;
+      const focused = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
+      if (focused?.result?.value !== true) throw new Error('Champ de mot de passe introuvable.');
+      await cdp.send('Input.insertText', { text: password });
+      const count = await cdp.send('Runtime.evaluate', { expression: `document.activeElement?.type === 'password' ? document.activeElement.value.length : -1`, returnByValue: true });
+      if (count?.result?.value !== password.length) throw new Error('Le mot de passe n’a pas été confirmé dans le champ.');
+      return { filled: true, pageUrl, index };
+    } finally { cdp.close(); }
+  }
+
+  return { enabled, upload, attach, fillPassword, hasPage, openGoogle, checkGoogle, googleIntervention, basicGoogleConsent, pagesSignature, readPage };
 }
