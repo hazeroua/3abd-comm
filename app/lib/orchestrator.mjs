@@ -193,6 +193,8 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
       event(item, 'info', "Exécution de l'agent introuvable : dossier mis en pause. Rien n'a été envoyé.");
       return { item };
     }
+    // Déjà arrêté (attente d'une action, CV à revoir, terminé…) : rien à arrêter, on renvoie l'état réel.
+    if (!['running', 'queued'].includes(item.status)) return { item, alreadyStopped: true };
     return { error: "L'agent ne travaille pas sur ce dossier en ce moment." };
   }
 

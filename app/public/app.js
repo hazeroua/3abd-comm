@@ -653,7 +653,10 @@ document.addEventListener('click', async event => {
   const restore = busy(button, spec.label);
   try {
     current = await api(`/api/applications/${currentId}/${spec.path}`, { method: 'POST', body: spec.body() });
-    flash = ''; toast(spec.done, spec.kind || 'success');
+    flash = '';
+    // Page restée sur un ancien état : l'agent avait déjà fini ou attend une action de ta part.
+    if (action === 'stop' && !['running', 'queued', 'paused'].includes(current.status)) toast('L’agent n’était plus en train de travailler : voici où en est le dossier.', 'info');
+    else toast(spec.done, spec.kind || 'success');
   } catch (error) { restore(); return fail(error); }
   return go('application');
 });
@@ -820,7 +823,9 @@ function connectStream() {
     clearTimeout(pending);
     pending = setTimeout(async () => {
       const before = current?.status;
-      const typing = document.activeElement && ['TEXTAREA', 'INPUT', 'IFRAME'].includes(document.activeElement.tagName);
+      // Saisie en cours ou prise de main : on ne redessine pas. Un simple clic sur l'écran de l'agent (vue seule) ne bloque rien.
+      const focused = document.activeElement;
+      const typing = focused && (['TEXTAREA', 'INPUT'].includes(focused.tagName) || (focused.tagName === 'IFRAME' && !focused.classList.contains('vnc-frame')));
       try { const before = list; await Promise.all([refreshList(), refreshCredits()]); if (before.length || lastStatus.size) announceChanges(list); else list.forEach(i => lastStatus.set(i.id, i.status)); if (view === 'application' && id === currentId) await refreshCurrent(); } catch { return; }
       const keepFrame = vnc && view === 'application' && id === currentId && before === current?.status && document.querySelector('iframe.vnc-frame, iframe.vnc-frame-full');
       if (keepFrame) { document.querySelectorAll('.timeline-slot').forEach(slot => { slot.outerHTML = timeline(current); }); }
