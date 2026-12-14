@@ -10,6 +10,7 @@ import { createOrchestrator, createLane } from './orchestrator.mjs';
 import { createPhotoService } from './photo.mjs';
 import { createLetterService } from './letters.mjs';
 import { createSearchProfile } from './search-profile.mjs';
+import { createOffers, createPistes } from './offers.mjs';
 import { defaultSettings, MODELS, quote } from './models.mjs';
 
 export const PROFILE_FIELDS = ['prenom', 'nom', 'email', 'telephone', 'ville', 'formation', 'recherche', 'disponibilite', 'mobilite', 'langues', 'competences', 'experiences', 'motivation_courte'];
@@ -76,6 +77,7 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
     const gateway = viaCell(rt => rt.gateway, noGateway);
     const browserFiles = viaCell(rt => rt.browserFiles, noFiles);
     tenant.gateway = gateway;
+    tenant.browserFiles = browserFiles;
     tenant.profile = readProfile;
     const googleFile = join(dir, 'google-session.json');
     tenant.googleSession = () => {
@@ -107,6 +109,8 @@ export function createTenants({ dataDir, makeGateway, makeBrowserFiles, cells = 
       }),
     });
     tenant.searchProfile = createSearchProfile(store);
+    tenant.offers = createOffers(store);
+    tenant.pistes = createPistes(store);
     tenant.pendingCharges = new Map();
     // Facturation d'une opération : réservation, exécution, puis débit ; idempotente avec un identifiant de requête.
     tenant.charged = async (kind, units, label, work, requestId = null, previous = null) => {
