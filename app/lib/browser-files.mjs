@@ -53,7 +53,7 @@ export function createBrowserFiles({ filesUrl, token, cdpUrl, filesDir = '/data/
   async function openGoogle() {
     const cdp = await browserSession();
     try {
-      const { targetId } = await cdp.send('Target.createTarget', { url: 'https://accounts.google.com/' });
+      const { targetId } = await cdp.send('Target.createTarget', { url: 'https://accounts.google.com/ServiceLogin' });
       await cdp.send('Target.activateTarget', { targetId });
     } finally { cdp.close(); }
   }

@@ -40,7 +40,7 @@ test('Google est ouvert dans le navigateur persistant de la machine', async () =
   const { browser, methods, requests } = browserWithUrl('https://accounts.google.com/');
   await browser.openGoogle();
   assert.deepEqual(methods, ['Target.createTarget', 'Target.activateTarget']);
-  assert.equal(requests[0].params.url, 'https://accounts.google.com/');
+  assert.equal(requests[0].params.url, 'https://accounts.google.com/ServiceLogin');
 });
 
 test('l’agent connaît l’état de préparation et garde les étapes sensibles humaines', () => {
