@@ -249,14 +249,16 @@ export function defineTools(registry) {
     run: ctx => [...ctx.tenant.store.all()].reverse().map(item => publicView(item)) });
   tool({ name: 'dossier_etat', level: 'lecture', description: 'État complet d’un dossier : offre, étapes, question en attente, rapport avant envoi, résultat.',
     input: obj({ dossierId: id('Dossier') }, ['dossierId']), run: (ctx, { dossierId }) => publicView(dossier(ctx, dossierId), true) });
-  tool({ name: 'dossier_creer', level: 'externe', description: 'Crée un dossier à partir du lien d’une offre et lance l’agent navigateur sur la machine de l’étudiant. Un lien déjà connu renvoie le dossier existant.',
+  tool({ name: 'dossier_creer', level: 'externe', description: 'Crée un dossier à partir du lien d’une offre et lance l’agent navigateur sur la machine de l’étudiant. Un lien déjà connu renvoie le dossier existant. Lancé par toi, le dossier s’arrête avant l’envoi et attend la validation de l’étudiant ; pour une offre que tu proposes, préfère un bouton « Postuler » (postuler_offre) : son clic lance le dossier au nom de l’étudiant.',
     input: obj({ url: str('Lien de l’offre (http ou https)', 2000) }, ['url']),
     run(ctx, { url }) {
       agentOpen(ctx);
       if (!ctx.tenant.rt) throw new ToolError('MACHINE_NOT_READY', 'La machine de l’étudiant est en cours de préparation.');
       let parsed; try { parsed = new URL(url); } catch { throw new ToolError('INVALID', 'Lien invalide.'); }
       if (!/^https?:$/.test(parsed.protocol)) throw new ToolError('INVALID', 'Entre un lien http ou https valide.');
-      try { const { item, existed } = ctx.tenant.orchestrator.create(url); return { ...publicView(item, true), existed }; }
+      // Un dossier lancé par l'agent de lui-même n'est jamais envoyé sans la validation de l'étudiant.
+      const options = ctx.origin === 'agent' ? { autoSubmit: false, createdBy: 'agent' } : {};
+      try { const { item, existed } = ctx.tenant.orchestrator.create(url, options); return { ...publicView(item, true), existed }; }
       catch (error) { credited(error); }
     } });
   const step = (name, description, method, extra = {}, required = []) => tool({ name, level: 'externe', description,

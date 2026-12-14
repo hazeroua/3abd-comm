@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 // Barème de référence du pilote ; les prix choisis par modèle sont calculés dans models.mjs.
 // Les achats restent désactivés tant que le registre transactionnel de production n'est pas disponible.
-export const CREDIT_PRICE = Object.freeze({ cvFiche: 10, cvTexte: 20, cvAdapte: 20, lettre: 30, lettreRevisionExtra: 10, retourGlobalExtra: 5, navigation: 190, rechercheWeb: 3 });
+export const CREDIT_PRICE = Object.freeze({ cvFiche: 10, cvTexte: 20, cvAdapte: 20, lettre: 30, lettreRevisionExtra: 10, retourGlobalExtra: 5, navigation: 190, rechercheWeb: 3, agentTour: 8, agentVeille: 25 });
 export const CREDIT_PACKS = Object.freeze([
   { id: 'decouverte', credits: 500, cents: 590, label: 'Découverte' },
   { id: 'recherche', credits: 1200, cents: 1290, label: 'Recherche' },

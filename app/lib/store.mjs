@@ -22,6 +22,8 @@ export function createStore(dataDir) {
   if (!Array.isArray(state.toolCalls)) state.toolCalls = [];
   if (!state.searchProfile || !Array.isArray(state.searchProfile.versions)) state.searchProfile = { versions: [] };
   if (!Array.isArray(state.offers)) state.offers = [];
+  if (!state.advisor || typeof state.advisor !== 'object') state.advisor = {};
+  for (const [key, empty] of [['messages', []], ['files', []], ['runs', []], ['notified', {}]]) if (!state.advisor[key] || typeof state.advisor[key] !== 'object') state.advisor[key] = empty;
   if (!Array.isArray(state.pistes)) state.pistes = [];
 
   function persist() {
@@ -64,6 +66,7 @@ export function createStore(dataDir) {
     toolCalls: () => state.toolCalls,
     searchProfileState: () => state.searchProfile,
     offers: () => state.offers,
+    advisorState: () => state.advisor,
     pistes: () => state.pistes,
   };
 }

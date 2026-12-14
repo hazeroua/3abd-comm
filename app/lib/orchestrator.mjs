@@ -82,14 +82,15 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   }
   store.save();
 
-  function create(url) {
+  // options.autoSubmit : false pour un dossier lancé par l'agent conseiller sans clic de l'étudiant.
+  function create(url, options = {}) {
     const canonical = canonicalUrl(url);
     const existing = store.findByUrl(canonical);
     if (existing) return { item: existing, existed: true };
     const id = randomUUID();
     const item = {
       id, url, canonicalUrl: canonical, createdAt: now(), updatedAt: now(),
-      status: 'queued', autoSubmit, offre: null, events: [], responseId: null, pendingCall: null,
+      status: 'queued', autoSubmit: options.autoSubmit ?? autoSubmit, createdBy: options.createdBy || 'etudiant', offre: null, events: [], responseId: null, pendingCall: null,
       report: null, action: null, result: null, captures: [], submitAttempted: false,
     };
     reserveNavigation(item);
@@ -738,6 +739,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
       if (item.status !== 'review' || item.submitAttempted || !item.reportHash || !item.pendingCall?.callId) continue;
       const updated = Date.parse(item.updatedAt || '');
       if (!Number.isFinite(updated) || Date.now() - updated > 24 * 60 * 60_000) continue;
+      if (item.createdBy === 'agent') continue; // lancé par l'agent conseiller : jamais d'envoi sans le clic de l'étudiant
       item.autoSubmit = true;
       if (queueSubmission(item, 'lancement')) count++;
     }
