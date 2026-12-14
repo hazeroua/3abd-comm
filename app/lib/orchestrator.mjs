@@ -57,7 +57,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   function settleNavigation(item, success) {
     if (!credits || !item.creditNavigationKey) return;
     for (const key of [item.creditNavigationKey, ...(item.creditExtras || [])]) success ? credits.capture(key) : credits.release(key);
-    item.creditNavigationKey = null; item.creditExtras = []; store.save();
+    item.creditNavigationKey = null; item.creditExtras = []; item.creditExtraSpent = {}; store.save();
   }
 
   // Au démarrage : une exécution coupée n'est jamais relancée automatiquement.
@@ -217,10 +217,20 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     if (item.submitAttempted) return { error: 'Un envoi a déjà été tenté pour ce dossier.' };
     try {
       if (item.creditBudgetReached && credits) {
+        // Suppléments réservés sans qu'aucun travail n'ait suivi (ancien défaut) : libérés, jamais facturés.
+        const spentNow = navigationSpent(item);
+        item.creditExtraSpent ||= {};
+        for (const old of [...(item.creditExtras || [])]) {
+          if (old in item.creditExtraSpent && item.creditExtraSpent[old] < spentNow) continue;
+          credits.release(old); item.creditExtras = item.creditExtras.filter(k => k !== old); delete item.creditExtraSpent[old];
+          event(item, 'info', 'Un supplément réservé sans que l’agent ait pu reprendre a été libéré.');
+        }
         const key = `navigation-extra:${item.id}:${randomUUID()}`;
         const units = Math.ceil(100 * quote('browser', item.modelChoiceBrowser || modelSettings?.forStage('browser') || { model: 'anthropic/claude-sonnet-5-5', effort: 'auto' }) / 190);
         credits.reserve(key, units, `Poursuite de la navigation · ${item.modelChoiceBrowser?.model || 'anthropic/claude-sonnet-5-5'}`, 'navigation-extra');
-        item.creditExtras.push(key); item.creditMaxMicroUsd += Math.round(500_000 * units / 100); item.creditBudgetReached = false; store.save();
+        // Un tour peut dépasser le plafond avant d'être arrêté : le supplément part de ce qui est déjà dépensé,
+        // sinon « Poursuivre » réserverait des crédits et l'agent retomberait aussitôt en pause.
+        item.creditExtras.push(key); item.creditExtraSpent[key] = spentNow; item.creditMaxMicroUsd = Math.max(item.creditMaxMicroUsd || 1_200_000, navigationSpent(item)) + Math.round(500_000 * units / 100); item.creditBudgetReached = false; store.save();
       } else reserveNavigation(item);
     } catch (error) { return { error: error.message, missing: error.missing }; }
     setStatus(item, 'queued');
@@ -255,8 +265,9 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     store.save();
   }
 
+  const navigationSpent = item => credits && item.creditNavigationKey ? [item.creditNavigationKey, ...(item.creditExtras || [])].reduce((sum, key) => sum + credits.operationUsage(key).microUsd, 0) : 0;
   async function turn(item, input, signal, continueResponse = true) {
-    const spentMicroUsd = credits && item.creditNavigationKey ? [item.creditNavigationKey, ...(item.creditExtras || [])].reduce((sum, key) => sum + credits.operationUsage(key).microUsd, 0) : 0;
+    const spentMicroUsd = navigationSpent(item);
     if (credits && item.creditNavigationKey && spentMicroUsd >= (item.creditMaxMicroUsd || 1_200_000)) {
       const error = new Error('Budget de navigation atteint.'); error.code = 'CREDIT_BUDGET'; throw error;
     }
