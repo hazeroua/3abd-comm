@@ -134,6 +134,10 @@ function render() {
   else if (view === 'models') appRoot.innerHTML = renderModels();
   else if (view === 'letters') appRoot.innerHTML = renderLetters();
   else if (view === 'application' && current) { appRoot.innerHTML = renderApplication(current); loadLiveShot(); }
+  const attention = list.find(item => item.status === 'action');
+  if (attention && !(view === 'application' && currentId === attention.id)) {
+    appRoot.insertAdjacentHTML('afterbegin', `<div class="alert alert-error attention-banner" role="alert"><strong>Action nécessaire pour continuer</strong><span>${safe(attention.action?.message || 'L’agent attend ton intervention.')}</span><button class="btn btn-primary" data-open="${safe(attention.id)}">Voir le dossier →</button></div>`);
+  }
   document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === view));
   const count = list.filter(i => ['review', 'action', 'cv'].includes(i.status)).length;
   const badge = document.getElementById('review-count');
@@ -382,7 +386,8 @@ const fileToBase64 = file => new Promise((resolve, reject) => { const reader = n
 function renderApplication(item) {
   const head = `${back()}${flash ? `<div class="alert alert-info" role="status">${safe(flash)}</div>` : ''}<div class="layout-header"><div>${heading(host(item.url), title(item), item.offre ? `${item.offre.entreprise}${item.offre.lieu ? ' · ' + item.offre.lieu : ''}` : item.url)}</div>${pill(item)}</div>${['cv', 'action'].includes(item.status) && item.creditReserved ? '<button class="btn btn-text" data-action="cancel">Arrêter ici et libérer les crédits réservés</button>' : ''}`;
   if (['queued', 'running', 'sending'].includes(item.status)) {
-    const stopButton = item.status !== 'sending' ? '<div class="button-row" style="margin-bottom:14px"><button class="btn btn-danger" data-action="stop">■ Arrêter l’agent</button><button class="btn btn-outline" data-action="take">🖐 Prendre la main</button></div>' : '<p class="footnote" style="margin-top:0">L’envoi ne peut plus être arrêté sans risque.</p>';
+    const alertButton = 'Notification' in window && Notification.permission === 'default' ? '<button class="btn btn-outline" data-action="enable-alerts">Activer les alertes</button>' : '';
+    const stopButton = item.status !== 'sending' ? `<div class="button-row" style="margin-bottom:14px"><button class="btn btn-danger" data-action="stop">■ Arrêter l’agent</button><button class="btn btn-outline" data-action="take">🖐 Prendre la main</button>${alertButton}</div>` : '<p class="footnote" style="margin-top:0">L’envoi ne peut plus être arrêté sans risque.</p>';
     return `${head}<div class="grid-live">${liveScreen(item)}<section class="card card-pad"><h2 class="section-title"><span class="spinner"></span> ${item.status === 'sending' ? 'Envoi en cours' : item.status === 'queued' ? 'En attente de l’agent' : 'L’agent travaille'}</h2>${stopButton}${timeline(item)}</section></div>`;
   }
   if (item.status === 'paused') {
@@ -544,6 +549,13 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const action = button.dataset.action;
+  if (action === 'enable-alerts') {
+    try {
+      const permission = await Notification.requestPermission();
+      toast(permission === 'granted' ? 'Alertes du navigateur activées.' : 'Tu verras toujours les actions requises dans le dashboard.', 'info');
+    } catch { toast('Les alertes du navigateur ne sont pas disponibles ici. Le dashboard affichera les actions requises.', 'info'); }
+    render(); return;
+  }
   if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; toast('Lien du formulaire de test ajouté.', 'info', 2500); return; }
   if (action === 'open-machine') return openMachine(button, !machine?.google?.ready);
   if (action === 'google-connect') return openMachine(button, true);
@@ -717,7 +729,14 @@ function announceChanges(items) {
     const before = lastStatus.get(item.id);
     if (before && before !== item.status && STATUS_TOASTS[item.status]) {
       const [text, kind] = STATUS_TOASTS[item.status];
-      toast(`${text} · ${item.offre?.intitule || host(item.url)}`, kind, 6000);
+      const message = item.status === 'action' ? item.action?.message || text : `${text} · ${item.offre?.intitule || host(item.url)}`;
+      toast(message, kind, item.status === 'action' ? 15000 : 6000);
+      if (item.status === 'action' && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          const notice = new Notification('3abd · Action requise', { body: message, tag: `3abd-${item.id}` });
+          notice.onclick = () => { window.focus(); go('application', item.id); notice.close(); };
+        } catch { /* la bannière du dashboard reste visible */ }
+      }
     }
     lastStatus.set(item.id, item.status);
   }
