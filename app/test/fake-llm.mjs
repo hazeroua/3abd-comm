@@ -12,11 +12,12 @@ export function startFakeLlm() {
       return res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'tool_choice: type "tool" and "any" are not supported for this model.' } }));
     }
     const props = body.output_config?.format?.schema?.properties || {};
-    const tool = props.faits ? 'fiche_cv' : props.cv_id ? 'verdict_cv' : props.non_inclus ? (/collé/.test(body.system || '') ? 'cv_colle' : 'cv_adapte') : props.texte ? 'lettre' : props.consignes ? 'retour' : null;
+    const tool = props.criteres_bloquants ? 'profil_recherche' : props.faits ? 'fiche_cv' : props.cv_id ? 'verdict_cv' : props.non_inclus ? (/collé/.test(body.system || '') ? 'cv_colle' : 'cv_adapte') : props.texte ? 'lettre' : props.consignes ? 'retour' : null;
     const text = JSON.stringify(body.messages);
     stats.calls.push(tool);
     let input;
-    if (tool === 'fiche_cv') input = { titre: 'CV marketing', resume: 'Étudiante en école de commerce, orientée marketing.', postes_vises: ['stage marketing'], points_forts: ['analyse'], competences: ['Excel', 'Canva'], langue: 'fr', niveau: 'Bac+4', longueur_pages: 1, faits: ['Programme Grande École (2025-2028)', 'Projet campagne de communication (2026)', 'Excel et Canva'], identite: { prenom_nom: 'Camille Durand', email: 'camille.test@example.com', telephone: '0600000000', ville: 'Paris' } };
+    if (tool === 'profil_recherche') input = { qui_je_suis: 'Étudiante en école de commerce, orientée marketing.', duree: '6 mois', debut: '', teletravail: '', remuneration_min: '', niveau: 'Bac+4', postes: ['Assistant marketing'], secteurs: ['Conseil'], contrats: ['Stage'], lieux: /Lyon/.test(text) ? ['Lyon'] : ['Paris'], criteres_bloquants: ['Pas de CDI'], signaux_positifs: ['Petite équipe'], entreprises_ciblees: [], entreprises_exclues: [], competences_cles: ['Excel', 'Canva'], langues: ['Français', 'Anglais'], notes: [], questions: ['À partir de quand es-tu disponible ?'] };
+    else if (tool === 'fiche_cv') input = { titre: 'CV marketing', resume: 'Étudiante en école de commerce, orientée marketing.', postes_vises: ['stage marketing'], points_forts: ['analyse'], competences: ['Excel', 'Canva'], langue: 'fr', niveau: 'Bac+4', longueur_pages: 1, faits: ['Programme Grande École (2025-2028)', 'Projet campagne de communication (2026)', 'Excel et Canva'], identite: { prenom_nom: 'Camille Durand', email: 'camille.test@example.com', telephone: '0600000000', ville: 'Paris' } };
     else if (tool === 'verdict_cv') {
       const ids = [...text.matchAll(/\\"cv_id\\": ?\\"([\w-]+)\\"/g)].map(m => m[1]);
       const english = /\\"langue\\": ?\\"en\\"/.test(text.split('Fiches des CV')[0]);

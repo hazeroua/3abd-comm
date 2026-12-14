@@ -164,7 +164,7 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
   };
   const charged = tenant.charged;
   // Les actions passent par le registre d'outils : mêmes règles, même journal que pour l'agent.
-  const toolCtx = { user, tenant, origin: 'dashboard', deps: { cvService, cells, quote, CREDIT_PRICE, AGENT_LOCKED } };
+  const toolCtx = { user, tenant, origin: 'dashboard', deps: { cvService, cells, quote, CREDIT_PRICE, AGENT_LOCKED, llm } };
   async function runTool(name, input, status = 200, callId = undefined, shape = result => result) {
     try { return send(response, status, shape(await tools.call(name, input, { ...toolCtx, callId }))); }
     catch (error) { return send(response, error.status || httpStatus(error), { error: error.message, code: error.code, missing: error.missing }); }
