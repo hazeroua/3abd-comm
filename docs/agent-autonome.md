@@ -47,7 +47,7 @@ Chaque outil a un nom, un schéma d'entrée et de sortie, un **niveau** et une d
 
 | Niveau | Exemples | Règle |
 |---|---|---|
-| Lecture | `offres.rechercher`, `offres.detail`, `profil.lire`, `cv.lister`, `dossier.etat`, `credits.solde` | libre |
+| Lecture | `web.rechercher`, `web.lire`, `offres.detail`, `profil.lire`, `cv.lister`, `dossier.etat`, `credits.solde` | libre |
 | Écriture interne | `cv.generer`, `cv.importer`, `photo.definir`, `photo.retirer_fond`, `lettre.generer`, `lettre.reviser`, `profil.proposer_maj`, `offre.ecarter` | journalisée, réversible |
 | Action externe | `dossier.creer`, `dossier.lancer`, `dossier.repondre`, `dossier.arreter`, `machine.reveiller`, `telegram.envoyer` | journalisée, plafonnée |
 | Décision de l'étudiant | `dossier.valider_envoi` | **jamais appelable par l'agent** : seulement par le bouton signé de l'étudiant |
@@ -66,10 +66,17 @@ Un document Markdown versionné, « Ce que je cherche », par exemple :
 
 Un **agent de profil** le rédige au départ (CV + profil + questions), puis propose des mises à jour quand les retours de l'étudiant le justifient. Chaque version est gardée avec sa raison ; une mise à jour qui change un critère bloquant est soumise à l'étudiant.
 
-## Offres : sources, tri, dédoublonnage
+## Offres : recherche libre, tri, dédoublonnage
 
-- **Sources du MVP** : API Offres d'emploi de France Travail (accès par compte développeur et licence), API Adzuna (France), et pages carrières que l'étudiant ajoute (lues par sa machine). Pas de collecte automatique sur LinkedIn ou Indeed (conditions d'utilisation).
-- **Chaîne** : requêtes dérivées du profil → normalisation (intitulé, entreprise, lieu, contrat, dates, lien) → dédoublonnage (lien canonique, entreprise + intitulé + ville) → filtre dur (critères bloquants) → score par le modèle avec le prompt de profil (note + 2 raisons + 1 réserve) → seuil.
+**Pas de liste de sources figée.** L'agent cherche où il juge utile, comme le ferait un bon chargé de recrutement :
+
+- **Outils de recherche** : `web.rechercher` (moteur de recherche), `web.lire` (lire une page), et le **navigateur de la machine de l'étudiant** pour les sites qui demandent d'interagir (filtres, pagination, pages carrières, job boards d'école où l'étudiant est connecté).
+- **L'agent choisit ses pistes** à partir du prompt de profil : job boards généralistes ou spécialisés, pages carrières d'entreprises qui correspondent au profil, sites d'écoles, réseaux sectoriels, annonces relayées ailleurs. Il suit les liens jusqu'à l'offre d'origine pour postuler au bon endroit.
+- **Mémoire des pistes** : pour chaque étudiant, l'agent note les sites et recherches qui ont donné de bonnes offres (et ceux qui n'ont rien donné), et y revient en priorité. Visible et modifiable dans le dashboard (« Où chercher » : l'étudiant peut ajouter ou exclure un site).
+- **Accélérateurs facultatifs** : des API d'offres (France Travail, Adzuna…) peuvent être branchées comme outils supplémentaires si elles apportent du volume ; l'agent n'en dépend pas.
+- **Limites** : l'agent respecte les conditions d'utilisation et les blocages des sites (robots, connexion obligatoire, CAPTCHA) ; il ne crée pas de compte et ne se connecte pas à un site sans l'accord de l'étudiant ; budget de recherches et de pages lues par jour.
+
+- **Chaîne** : pistes choisies par l'agent → normalisation (intitulé, entreprise, lieu, contrat, dates, lien) → dédoublonnage (lien canonique, entreprise + intitulé + ville) → filtre dur (critères bloquants) → score par le modèle avec le prompt de profil (note + 2 raisons + 1 réserve) → seuil.
 - Les offres sous le seuil restent visibles dans le dashboard (« écartées ») pour régler le seuil.
 
 ## Telegram
@@ -111,6 +118,6 @@ Un **agent de profil** le rédige au départ (CV + profil + questions), puis pro
 ## À décider ou à fournir
 
 - **Bot Telegram** : création via @BotFather par toi ; le jeton va dans la variable `TELEGRAM_BOT_TOKEN` (jamais dans le code).
-- **France Travail** : compte développeur sur francetravail.io et acceptation de la licence ; identifiants dans `FRANCE_TRAVAIL_CLIENT_ID` / `FRANCE_TRAVAIL_CLIENT_SECRET`.
-- **Adzuna** : compte développeur gratuit ; `ADZUNA_APP_ID` / `ADZUNA_APP_KEY`.
+- **Recherche web** : outil de recherche du modèle (activé sur la clé Anthropic) ou API de recherche ; coût par recherche à suivre dans le cockpit.
+- **API d'offres (facultatif)** : France Travail (compte développeur et licence), Adzuna (compte gratuit), seulement si le volume le justifie.
 - **Valeurs par défaut** : 2 veilles par jour, 5 offres au plus par jour, heures calmes 21 h – 8 h.
