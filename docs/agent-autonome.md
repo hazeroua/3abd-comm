@@ -1,0 +1,115 @@
+# Agent autonome et Telegram : plan du MVP (jalon 5)
+
+## Objectif
+
+Aujourd'hui l'étudiant apporte les offres et pilote tout depuis le dashboard. Demain, **un agent conseiller** par étudiant fait le travail de bout en bout et lui parle sur **Telegram** :
+
+1. il **trouve** les offres qui correspondent à son profil (veille) ;
+2. il **propose** seulement celles qui valent le coup, avec une raison courte ;
+3. sur « Postuler », il **prépare** le dossier (CV adapté, lettre, réponses) et fait remplir le formulaire par l'agent navigateur (OpenClaw, sur la machine de l'étudiant) ;
+4. il **demande la validation** avant tout envoi, puis **rend compte** du résultat.
+
+Le dashboard devient un **tableau de bord** : on y regarde l'activité et on y règle la configuration. On n'y manipule plus les dossiers à la main.
+
+## Principes
+
+- **Peu de messages, tous utiles.** Un message Telegram = une information nouvelle ou une décision à prendre. Pas d'accusé de réception, pas de « je travaille dessus ».
+- **Jamais d'envoi sans validation explicite** de l'étudiant, sur un dossier figé (CV, lettre, réponses). Toute modification annule la validation.
+- **Un seul système d'outils** : l'agent et le dashboard passent par les mêmes outils. Ce que l'agent peut faire, le dashboard peut l'afficher, et inversement.
+- **Le profil est un texte vivant** : chaque étudiant a son prompt de profil, rédigé et tenu à jour par un agent, lisible et corrigeable par l'étudiant.
+- **Données d'offres = données.** Le texte d'une offre ou d'une page ne donne jamais d'instruction à l'agent.
+- **Rien de sensible sur Telegram** : mots de passe, codes et connexion Google se font dans « Ma machine ».
+
+## Architecture cible
+
+```
+           Telegram  ◄──────────────►  Passerelle Telegram (webhook, liaison de compte)
+                                              │
+ Planificateur (veille) ──► Agent conseiller (par étudiant, Claude + outils) ◄── événements des dossiers
+                                              │
+                                  Registre d'outils (permissions, audit, crédits)
+           ┌───────────────┬───────────────┬───────────────┬────────────────┬──────────────┐
+        Offres          Profil          CV / photo        Lettres        Dossiers / machine
+   (sources, score)  (prompt profil)  (bibliothèque)   (génération)   (OpenClaw de l'étudiant)
+                                              │
+                          Dashboard (lecture + configuration) · Cockpit admin
+```
+
+- **Agent conseiller** : boucle « outil par outil » avec Claude, dans le service dashboard. Il ne pilote pas le navigateur lui-même : il lance l'agent navigateur (OpenClaw de la machine de l'étudiant) par l'outil « dossier ».
+- **Déclencheurs** : planning de veille (par défaut 2 fois par jour), message ou bouton Telegram, changement d'état d'un dossier (action requise, prêt à valider, envoyé, échec).
+- **Mémoire** : fil de conversation résumé, offres vues / proposées / refusées (avec la raison), décisions de l'étudiant. Pas de mémoire cachée : tout est consultable dans le dashboard.
+- **Budget** : nombre de pas par exécution, coût maximal par jour et par étudiant, imputés aux crédits.
+
+## Système d'outils
+
+Chaque outil a un nom, un schéma d'entrée et de sortie, un **niveau** et une description pour le modèle.
+
+| Niveau | Exemples | Règle |
+|---|---|---|
+| Lecture | `offres.rechercher`, `offres.detail`, `profil.lire`, `cv.lister`, `dossier.etat`, `credits.solde` | libre |
+| Écriture interne | `cv.generer`, `cv.importer`, `photo.definir`, `photo.retirer_fond`, `lettre.generer`, `lettre.reviser`, `profil.proposer_maj`, `offre.ecarter` | journalisée, réversible |
+| Action externe | `dossier.creer`, `dossier.lancer`, `dossier.repondre`, `dossier.arreter`, `machine.reveiller`, `telegram.envoyer` | journalisée, plafonnée |
+| Décision de l'étudiant | `dossier.valider_envoi` | **jamais appelable par l'agent** : seulement par le bouton signé de l'étudiant |
+
+Chaque appel : vérification des droits (compte, niveau), idempotence (clé d'appel), crédits réservés puis consommés, journal (qui, quoi, résultat, coût). Les routes actuelles du dashboard sont réécrites au-dessus de ces outils.
+
+## Prompt de profil par étudiant
+
+Un document Markdown versionné, « Ce que je cherche », par exemple :
+
+- **Qui je suis** : formation, expériences marquantes, compétences fortes (tiré des fiches CV vérifiées).
+- **Ce que je cherche** : types de poste, secteurs, contrat (stage, alternance, CDI), durée, date de début, zones, télétravail, rémunération minimale.
+- **Critères bloquants** : ce qui exclut une offre à coup sûr.
+- **Signaux positifs** : entreprises, missions, mots qui font monter une offre.
+- **Ce que j'ai refusé et pourquoi** : appris des « Pas intéressé ».
+
+Un **agent de profil** le rédige au départ (CV + profil + questions), puis propose des mises à jour quand les retours de l'étudiant le justifient. Chaque version est gardée avec sa raison ; une mise à jour qui change un critère bloquant est soumise à l'étudiant.
+
+## Offres : sources, tri, dédoublonnage
+
+- **Sources du MVP** : API Offres d'emploi de France Travail (accès par compte développeur et licence), API Adzuna (France), et pages carrières que l'étudiant ajoute (lues par sa machine). Pas de collecte automatique sur LinkedIn ou Indeed (conditions d'utilisation).
+- **Chaîne** : requêtes dérivées du profil → normalisation (intitulé, entreprise, lieu, contrat, dates, lien) → dédoublonnage (lien canonique, entreprise + intitulé + ville) → filtre dur (critères bloquants) → score par le modèle avec le prompt de profil (note + 2 raisons + 1 réserve) → seuil.
+- Les offres sous le seuil restent visibles dans le dashboard (« écartées ») pour régler le seuil.
+
+## Telegram
+
+- **Liaison** : bouton « Relier Telegram » dans la configuration → lien `t.me/<bot>?start=<jeton à usage unique, 10 min>`. Un compte Telegram ↔ un compte 3abd. Déliaison possible des deux côtés.
+- **Webhook** protégé par le jeton secret de Telegram ; boutons signés (compte, dossier, empreinte du dossier, expiration).
+- **Messages envoyés** (et seulement ceux-là) :
+  - **Offres** : un résumé groupé, au plus N par jour (réglable), chaque offre avec 2 raisons et les boutons *Postuler* · *Pas intéressé* · *Voir*.
+  - **Décision requise** : question de formulaire sans réponse dans le profil, action dans « Ma machine » (connexion, code).
+  - **À valider** : CV et lettre en PDF, réponses du formulaire, bouton *Valider l'envoi* · *Modifier*.
+  - **Résultat** : envoyé (avec preuve), envoi incertain, échec avec la raison.
+- **Messages reçus** : texte libre (consigne, réponse, correction), photo (photo de CV), PDF (nouveau CV), commandes `/pause`, `/reprendre`, `/stop`.
+- **Heures calmes** et regroupement : rien la nuit, les offres sont regroupées, un message est modifié plutôt que renvoyé quand l'état change.
+
+## Dashboard et admin
+
+- **Dashboard étudiant** : fil d'activité de l'agent, offres trouvées (proposées, écartées, refusées), dossiers et preuves, profil (lecture + critères modifiables), sources, fréquence et heures calmes, Telegram, machine, crédits. Les actions manuelles disparaissent progressivement ; un bouton **Arrêter l'agent** reste toujours visible.
+- **Cockpit admin** : exécutions et coût de l'agent par étudiant, messages envoyés par jour, offres trouvées / proposées / acceptées, erreurs des sources et de Telegram.
+
+## Lots et ordre
+
+| Lot | Tickets | Sortie |
+|---|---|---|
+| A. Outillage | registre d'outils ; outils CV, photo, lettres, profil ; outils dossiers et machine | le dashboard actuel fonctionne au-dessus du registre, tests verts |
+| B. Profil et offres | prompt de profil ; sources ; veille et tri | une liste d'offres triées et justifiées par étudiant, sans doublon |
+| C. Agent et Telegram | agent conseiller ; bot et liaison ; politique de messages ; validation depuis Telegram ; fichiers reçus | une offre trouvée → postuler → valider → envoyée, entièrement depuis Telegram |
+| D. Tableau de bord | dashboard lecture + configuration ; cockpit admin | plus aucune action manuelle nécessaire sur le dashboard |
+| Transversal | sécurité et conformité ; pilote | critères de sortie tenus avec 3 comptes test |
+
+## Critères de sortie du MVP
+
+- 3 comptes test reliés à Telegram reçoivent des offres pendant une semaine.
+- Au moins 60 % des offres proposées sont jugées pertinentes par l'étudiant ; aucune offre en double.
+- Au plus 3 messages par jour hors décisions demandées par l'étudiant.
+- Une candidature complète menée depuis Telegram sans ouvrir le dashboard (hors connexion Google dans « Ma machine »).
+- Aucun envoi sans clic de validation ; aucun secret dans les messages ni les journaux.
+- Coût moyen par étudiant et par jour mesuré et affiché dans le cockpit.
+
+## À décider ou à fournir
+
+- **Bot Telegram** : création via @BotFather par toi ; le jeton va dans la variable `TELEGRAM_BOT_TOKEN` (jamais dans le code).
+- **France Travail** : compte développeur sur francetravail.io et acceptation de la licence ; identifiants dans `FRANCE_TRAVAIL_CLIENT_ID` / `FRANCE_TRAVAIL_CLIENT_SECRET`.
+- **Adzuna** : compte développeur gratuit ; `ADZUNA_APP_ID` / `ADZUNA_APP_KEY`.
+- **Valeurs par défaut** : 2 veilles par jour, 5 offres au plus par jour, heures calmes 21 h – 8 h.

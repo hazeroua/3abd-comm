@@ -13,7 +13,7 @@ Le premier MVP commence dans le dashboard avec un lien d'offre. Telegram et la v
 | 6a | **Bibliothèque et apprentissage des lettres** | Exemples apportés par l'étudiant, liste des lettres IA, retours par version, prompt global Markdown modifiable et historique complet avec analyse de l'évolution. Voir [le parcours détaillé](lettres-de-motivation.md). |
 | 7 | **MVP intégré dans le dashboard** | Lien d'offre → agents → activité réelle → création/connexion si besoin → revue → envoi → statut et preuve, avec historique durable et navigateur isolé. |
 | 8 | **Fiabilité et pilote restreint** | Interruptions, reprises, doublons, isolation des étudiants, droits des portails et compréhension de l'interface vérifiés avec un petit groupe. |
-| 9 | **Veille et Telegram** | Offres pertinentes et sans doublon proposées sur Telegram ; le bouton Postuler ouvre le même dossier que le dashboard. Alertes et préférences de fréquence. |
+| 9 | **Agent autonome et Telegram** (jalon 5) | Un agent conseiller par étudiant trouve les offres, les propose sur Telegram, prépare et fait remplir les dossiers, demande la validation et rend compte ; le dashboard devient lecture + configuration. Plan : [agent-autonome.md](agent-autonome.md). |
 
 ## Premier jalon décisif
 
