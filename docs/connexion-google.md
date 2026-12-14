@@ -1,5 +1,7 @@
 # Connexion Google dans le navigateur de l'agent
 
+> Ancien parcours conservé comme historique. La configuration actuelle est décrite dans [Gmail et comptes des portails](gmail-et-comptes-portails.md).
+
 Objectif : éviter de créer un compte (mot de passe, e-mail de vérification) sur chaque portail, en utilisant « Continuer avec Google » quand le site le propose.
 
 ## Ce qui ne marche pas : réutiliser la connexion Google de 3abd

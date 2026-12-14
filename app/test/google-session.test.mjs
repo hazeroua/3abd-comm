@@ -67,17 +67,18 @@ test('nom, photo et e-mail seulement : OpenClaw peut confirmer la connexion', ()
   assert.equal(googleInterventionFromPage(url, basic.replace('Adresse e-mail\n', 'Adresse e-mail\nAccès à vos contacts\n')).type, 'prise_de_main');
 });
 
-test('l’agent connaît l’état de préparation et garde les étapes sensibles humaines', () => {
-  const prompt = fillPrompt({ url: 'https://offre.test' }, { email: 'etudiant@test.fr' }, true);
-  assert.match(prompt, /Session Google préparée.*oui/);
+test('l’agent connaît le Gmail autorisé et garde les étapes sensibles humaines', () => {
+  const prompt = fillPrompt({ url: 'https://offre.test' }, { email: 'etudiant@test.fr' }, { gmailEmail: 'etudiant@gmail.com' });
+  assert.match(prompt, /Gmail reliée à 3abd.*etudiant@gmail.com/);
   assert.match(prompt, /déjà connecté au site de candidature/);
-  assert.match(prompt, /essaie « Continuer avec Google »/);
-  assert.match(fillPrompt({ url: 'https://offre.test' }, {}, false), /non confirmée/);
+  assert.match(prompt, /connexion est nécessaire.*compte e-mail du portail/);
+  assert.match(fillPrompt({ url: 'https://offre.test' }, {}), /connecter son e-mail dans le dashboard/);
+  assert.match(fillPrompt({ url: 'https://offre.test' }, {}, { googleReady: true }), /Continuer avec Google »\) : oui/);
 });
 
-test('la connexion Google apparaît dans la configuration quand la machine est ouverte', () => {
+test('la connexion Gmail apparaît dans la configuration quand l’agent est ouvert', () => {
   const me = { user: { agentEnabled: true }, setup: { profile: true, cv: true, letter: true, google: false } };
-  assert.match(renderSetup(me), /Connecter Google à ta machine/);
+  assert.match(renderSetup(me), /Connecter ton e-mail/);
   assert.match(renderSetup(me), /3\/4 étapes/);
   me.setup.google = true;
   assert.equal(renderSetup(me), '');

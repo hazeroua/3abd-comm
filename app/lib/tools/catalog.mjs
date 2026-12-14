@@ -293,6 +293,10 @@ export function defineTools(registry) {
     } });
   tool({ name: 'credits_solde', level: 'lecture', description: 'Solde de crédits de l’étudiant (disponible, réservé).', run: ctx => { const s = ctx.tenant.credits.snapshot(); return { solde: s.balance, disponible: s.available, reserve: s.reserved }; } });
 
+  // ——— E-mail et comptes des portails (jamais de mot de passe ni de jeton) ———
+  tool({ name: 'acces_lister', level: 'lecture', description: 'Connexions de l’étudiant : Gmail relié à 3abd (pour créer et confirmer les comptes des portails), session « Continuer avec Google » dans sa machine, et comptes créés sur les portails (site, adresse, état). Ne donne jamais de mot de passe. Si Gmail n’est pas relié ou a expiré, propose-lui de le connecter dans « E-mail et accès ».',
+    run: ctx => ({ gmail: ctx.tenant.mailbox.status(), googleMachine: { pret: Boolean(ctx.tenant.googleSession().ready) }, comptes: ctx.tenant.portalAccounts.list() }) });
+
   // ——— Journal ———
   tool({ name: 'journal_outils', level: 'lecture', description: 'Derniers appels d’outils sur le compte (qui, quoi, résultat).', input: obj({ limite: { type: 'integer', description: 'Nombre d’entrées (50 max)' } }),
     run: (ctx, { limite = 30 }) => ctx.tenant.store.toolCalls().slice(-Math.min(50, Math.max(1, limite))).reverse() });

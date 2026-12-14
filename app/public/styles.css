@@ -173,3 +173,10 @@ button.avatar{border:0;cursor:pointer}
 .machine-waking span:last-child{max-width:420px;font-size:14px;line-height:1.5}
 .spinner.big{width:34px;height:34px;border-width:3px}
 .advisor-done{margin:4px 0 0 4px;font-size:12px;font-weight:700;color:#2f7d55}
+
+.account-row{border-top:1px solid #e5e9e3;padding:16px 0;overflow-wrap:anywhere}
+.account-row:first-of-type{margin-top:12px}
+.account-row strong{display:block;color:#1c383b;font-size:14px}
+.account-row p{margin:5px 0 12px}
+.portal-secret{display:block;width:100%;margin-top:10px;padding:10px 12px;border:1px solid #dce5de;border-radius:10px;font-size:13px}
+.portal-secret[hidden]{display:none}

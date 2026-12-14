@@ -28,7 +28,7 @@ export function createLane() {
   return lane;
 }
 
-export function createOrchestrator({ store, gateway, profile, googleSession = () => ({ ready: false }), saveGoogleSession = () => {}, cvService = null, browserFiles = null, photoService = null, credits = null, modelSettings = null, autoSubmit = false, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
+export function createOrchestrator({ store, gateway, profile, googleSession = () => ({ ready: false }), saveGoogleSession = () => {}, mailbox = null, portalAccounts = null, cvService = null, browserFiles = null, photoService = null, credits = null, modelSettings = null, autoSubmit = false, captureEveryMs = 4000, resizeOnControl = true, lane = createLane(), runInContext = work => work(), log = console.log }) {
   const listeners = new Set();
   const live = new Map(); // id -> { capture, narration }
   const me = {};
@@ -297,9 +297,15 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   // ——— Boucle d'agent : certains outils sont traités au fil de l'eau, sans arrêter le dossier ———
   const fco = (callId, output) => [{ type: 'function_call_output', call_id: callId, output }];
   async function agentStep(item, input, signal, continueResponse = true) {
-    for (let round = 0; round < 12; round++) {
+    for (let round = 0; round < 30; round++) {
       const result = await turn(item, input, signal, continueResponse);
-      const call = result.calls.find(c => ['offre_lue', 'deposer_cv', 'dossier_pret', 'action_requise', 'echec', 'envoi_effectue'].includes(c.name));
+      const call = result.calls.find(c => ['offre_lue', 'deposer_cv', 'compte_portail', 'mot_de_passe_portail', 'verifier_email_portail', 'statut_compte_portail', 'dossier_pret', 'action_requise', 'echec', 'envoi_effectue'].includes(c.name));
+      if (['compte_portail', 'mot_de_passe_portail', 'verifier_email_portail', 'statut_compte_portail'].includes(call?.name)) {
+        let output;
+        try { output = JSON.stringify(await portalTool(call, signal)); }
+        catch (error) { output = `Étape impossible : ${error.message}. Observe la page ; si l'étudiant doit agir, appelle action_requise.`; }
+        input = fco(call.callId, output); continueResponse = true; continue;
+      }
       if (call?.name === 'deposer_cv') { input = fco(call.callId, await attachCv(item, call.args)); continueResponse = true; continue; }
       if (call?.name === 'offre_lue') {
         const next = await onOffer(item, call);
@@ -316,6 +322,28 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
       return handleCalls(item, result);
     }
     throw new Error("trop d'allers-retours avec l'agent");
+  }
+
+  async function portalTool(call, signal) {
+    if (!mailbox || !portalAccounts || !browserFiles?.enabled) throw new Error('Connexion aux portails indisponible.');
+    const pageUrl = call.args?.page_url;
+    if (!/^https:\/\//i.test(pageUrl || '') || !await browserFiles.hasPage(pageUrl)) throw new Error('La page du portail n’est plus ouverte.');
+    const connected = mailbox.status();
+    if (!connected.connected) throw new Error('Connecte Gmail dans 3abd avant cette inscription.');
+    if (call.name === 'compte_portail') return portalAccounts.prepare(pageUrl, connected.email);
+    const account = portalAccounts.forPage(pageUrl, connected.email);
+    if (!account) throw new Error('Aucun compte préparé pour cette page et cette adresse Gmail.');
+    if (call.name === 'mot_de_passe_portail') return browserFiles.fillPassword({ pageUrl, password: portalAccounts.password(account.id), index: call.args.index });
+    if (call.name === 'statut_compte_portail') return portalAccounts.mark(account.id, call.args.statut);
+    if (call.name === 'verifier_email_portail') {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (signal?.aborted) throw new Error('Travail interrompu.');
+        const found = await mailbox.findVerification({ portalHost: account.host, since: account.createdAt });
+        if (found.found) return found;
+        if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 3000));
+      }
+      return { found: false, message: 'Aucun e-mail de confirmation vérifié pour ce portail. Réessaie plus tard ou demande une action à l’étudiant.' };
+    }
   }
 
   // ——— CV : choix, verdict, CV figé, dépôt ———
@@ -544,7 +572,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   async function runFill(item, signal) {
     setStatus(item, 'running');
     event(item, 'info', "L'agent ouvre l'offre.");
-    await agentStep(item, fillPrompt(item, typeof profile === "function" ? profile() : profile, googleSession().ready), signal);
+    await agentStep(item, fillPrompt(item, typeof profile === "function" ? profile() : profile, { gmailEmail: mailbox?.status().connected ? mailbox.status().email : null, googleReady: googleSession().ready }), signal);
   }
 
   async function finishSubmit(item, args) {
