@@ -51,3 +51,29 @@ test('OAuth Gmail, compte portail chiffré et e-mail de confirmation du même do
     assert.equal(restartedMailbox.status().connected, false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('accès Gmail expiré ou révoqué : signalé clairement, à reconnecter', async () => {
+  const dir = mkdtempSync(join(tmpdir(), '3abd-mailbox-exp-'));
+  const sealer = createSealer('clé de test stable');
+  let refuse = false;
+  const fetchImpl = async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === '/token' && options.body.get('grant_type') === 'refresh_token' && refuse) return { ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) };
+    const data = path === '/token' ? { access_token: 'access', refresh_token: 'refresh', expires_in: 0, scope: 'https://www.googleapis.com/auth/gmail.readonly' }
+      : path.endsWith('/profile') ? { emailAddress: 'etudiant@gmail.com' } : { messages: [] };
+    return { ok: true, json: async () => data };
+  };
+  const options = { dir, sealer, clientId: 'c', clientSecret: 's', redirectUri: 'https://3abd.test/cb', authUrl: 'https://google.test/a', tokenUrl: 'https://google.test/token', apiUrl: 'https://google.test/gmail', fetchImpl };
+  try {
+    let mailbox = createMailbox(options);
+    await mailbox.complete(new URL(mailbox.begin()).searchParams.get('state'), 'code');
+    refuse = true;
+    mailbox = createMailbox(options); // nouveau démarrage : plus de jeton d'accès en mémoire
+    await assert.rejects(mailbox.findVerification({ portalHost: 'example.com', since: new Date().toISOString() }), /expiré/);
+    assert.equal(mailbox.status().connected, false);
+    assert.equal(mailbox.status().expired, true);
+    refuse = false;
+    await mailbox.complete(new URL(mailbox.begin()).searchParams.get('state'), 'code');
+    assert.equal(mailbox.status().connected, true, 'une nouvelle connexion efface l’expiration');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

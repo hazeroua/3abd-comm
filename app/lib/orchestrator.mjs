@@ -572,7 +572,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   async function runFill(item, signal) {
     setStatus(item, 'running');
     event(item, 'info', "L'agent ouvre l'offre.");
-    await agentStep(item, fillPrompt(item, typeof profile === "function" ? profile() : profile, mailbox?.status().email), signal);
+    await agentStep(item, fillPrompt(item, typeof profile === "function" ? profile() : profile, { gmailEmail: mailbox?.status().connected ? mailbox.status().email : null, googleReady: googleSession().ready }), signal);
   }
 
   async function finishSubmit(item, args) {

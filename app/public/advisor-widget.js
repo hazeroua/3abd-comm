@@ -19,7 +19,7 @@ const TOOL = {
   photo_etat: ['🖼', 'Photo'], photo_retirer_fond: ['🖼', 'Fond de la photo retiré'], photo_supprimer: ['🖼', 'Photo supprimée'],
   lettres_lister: ['✉️', 'Lettres'], lettre_detail: ['✉️', 'Détail d’une lettre'], lettre_generer: ['✉️', 'Lettre générée'], lettre_retour: ['✉️', 'Retour sur une lettre'], exemple_lettre_ajouter: ['✉️', 'Exemple de lettre ajouté'], exemple_lettre_supprimer: ['✉️', 'Exemple retiré'],
   dossiers_lister: ['📁', 'Dossiers'], dossier_etat: ['📁', 'État d’un dossier'], dossier_creer: ['🚀', 'Dossier lancé'], dossier_repondre: ['💬', 'Réponse au formulaire'], dossier_arreter: ['⏹', 'Dossier arrêté'], dossier_annuler: ['⏹', 'Dossier annulé'], dossier_reprendre: ['▶️', 'Dossier repris'], dossier_relancer: ['🔁', 'Dossier relancé'], dossier_decision_cv: ['🗂', 'Choix du CV'],
-  machine_etat: ['🖥', 'État de la machine'], machine_reveiller: ['🖥', 'Machine réveillée'], credits_solde: ['💳', 'Crédits'], journal_outils: ['🧾', 'Journal'],
+  machine_etat: ['🖥', 'État de la machine'], machine_reveiller: ['🖥', 'Machine réveillée'], credits_solde: ['💳', 'Crédits'], acces_lister: ['🔑', 'Accès et comptes'], journal_outils: ['🧾', 'Journal'],
   message_envoyer: ['📨', 'Message envoyé'], fichiers_recus_lister: ['📎', 'Fichiers reçus'], fichier_utiliser_comme_photo: ['🖼', 'Photo définie'], fichier_importer_cv: ['🗂', 'CV importé'],
 };
 function stepsHtml(etapes, live = false) {

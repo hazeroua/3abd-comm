@@ -68,16 +68,17 @@ test('nom, photo et e-mail seulement : OpenClaw peut confirmer la connexion', ()
 });
 
 test('l’agent connaît le Gmail autorisé et garde les étapes sensibles humaines', () => {
-  const prompt = fillPrompt({ url: 'https://offre.test' }, { email: 'etudiant@test.fr' }, 'etudiant@gmail.com');
-  assert.match(prompt, /Gmail autorisée.*etudiant@gmail.com/);
+  const prompt = fillPrompt({ url: 'https://offre.test' }, { email: 'etudiant@test.fr' }, { gmailEmail: 'etudiant@gmail.com' });
+  assert.match(prompt, /Gmail reliée à 3abd.*etudiant@gmail.com/);
   assert.match(prompt, /déjà connecté au site de candidature/);
   assert.match(prompt, /connexion est nécessaire.*compte e-mail du portail/);
-  assert.match(fillPrompt({ url: 'https://offre.test' }, {}, null), /aucune ; demande/);
+  assert.match(fillPrompt({ url: 'https://offre.test' }, {}), /connecter son e-mail dans le dashboard/);
+  assert.match(fillPrompt({ url: 'https://offre.test' }, {}, { googleReady: true }), /Continuer avec Google »\) : oui/);
 });
 
 test('la connexion Gmail apparaît dans la configuration quand l’agent est ouvert', () => {
   const me = { user: { agentEnabled: true }, setup: { profile: true, cv: true, letter: true, google: false } };
-  assert.match(renderSetup(me), /Connecter Gmail à 3abd/);
+  assert.match(renderSetup(me), /Connecter ton e-mail/);
   assert.match(renderSetup(me), /3\/4 étapes/);
   me.setup.google = true;
   assert.equal(renderSetup(me), '');

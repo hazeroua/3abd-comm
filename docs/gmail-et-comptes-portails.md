@@ -34,4 +34,13 @@ Le jeton de renouvellement Gmail est chiffré sur le volume du dashboard. L'agen
 - SMS, double authentification du portail, code de sécurité Google et engagements personnels restent des actions de l'étudiant.
 - Si l'accès Gmail est révoqué ou si le message n'arrive pas, le dossier reste en attente d'une action précise. Aucun second envoi de candidature ne part automatiquement après un résultat incertain.
 
-Le vieux parcours de connexion Google dans la VM reste dans le code pour les anciens dossiers, mais n'est plus proposé dans la configuration du dashboard.
+## Deux voies de connexion, au choix de l'agent
+
+- **Gmail dans 3abd** (recommandé) : comptes e-mail + mot de passe créés par l'agent, confirmations lues dans Gmail.
+- **« Continuer avec Google » dans la machine** (optionnel, page « Ma machine ») : l'étudiant se connecte une fois à Google dans le navigateur de sa machine ; l'agent l'utilise quand un portail le propose.
+
+L'agent reçoit au départ de chaque dossier l'état des deux voies et choisit selon la page. Sans aucune des deux, il demande à l'étudiant de connecter son e-mail. L'agent de la bulle voit ces accès avec l'outil `acces_lister` (sans mot de passe ni jeton).
+
+## Mode Test de Google
+
+Tant que le projet Google Cloud est en mode Test, seuls les utilisateurs de test déclarés peuvent relier Gmail, et l'accès expire au bout de 7 jours. 3abd le détecte (refus du renouvellement), l'affiche dans « E-mail et accès » avec un bouton « Reconnecter Gmail », et l'agent demande une action au lieu d'échouer en boucle.

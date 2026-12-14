@@ -31,7 +31,14 @@ export function createMailbox({ dir, sealer, clientId, clientSecret, redirectUri
     if (access && Date.now() < access.expiresAt) return access.value;
     const state = stored();
     if (!state?.refreshTokenEnc) throw new Error('Connecte Gmail dans 3abd avant de créer un compte portail.');
-    const refreshed = await token({ client_id: clientId, client_secret: clientSecret, refresh_token: sealer.open(state.refreshTokenEnc), grant_type: 'refresh_token' });
+    if (state.expiredAt) throw new Error('L’accès Gmail a expiré : reconnecte Gmail dans « E-mail et accès ».');
+    let refreshed;
+    try { refreshed = await token({ client_id: clientId, client_secret: clientSecret, refresh_token: sealer.open(state.refreshTokenEnc), grant_type: 'refresh_token' }); }
+    catch (error) {
+      // Accès révoqué ou expiré (7 jours en mode Test chez Google) : on le dit au lieu d'échouer en boucle.
+      if (/\(400\)|\(401\)/.test(error.message)) { save({ ...state, expiredAt: new Date().toISOString() }); throw new Error('L’accès Gmail a expiré : reconnecte Gmail dans « E-mail et accès ».'); }
+      throw error;
+    }
     if (!refreshed.access_token) throw new Error('Google n’a pas renouvelé l’accès à Gmail.');
     access = { value: refreshed.access_token, expiresAt: Date.now() + Math.max(60, Number(refreshed.expires_in || 3600) - 60) * 1000 };
     return access.value;
@@ -42,7 +49,7 @@ export function createMailbox({ dir, sealer, clientId, clientSecret, redirectUri
     return json(url, { headers: { authorization: `Bearer ${await accessToken()}` } });
   }
   return {
-    status() { const state = stored(); return { configured, connected: Boolean(state?.refreshTokenEnc), email: state?.email || null, connectedAt: state?.connectedAt || null }; },
+    status() { const state = stored(); return { configured, connected: Boolean(state?.refreshTokenEnc && !state.expiredAt), expired: Boolean(state?.expiredAt), email: state?.email || null, connectedAt: state?.connectedAt || null }; },
     begin() {
       if (!configured) throw new Error('Connexion Gmail non configurée sur 3abd.');
       const state = randomBytes(32).toString('base64url');
