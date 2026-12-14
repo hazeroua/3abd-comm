@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 // Barème de référence du pilote ; les prix choisis par modèle sont calculés dans models.mjs.
 // Les achats restent désactivés tant que le registre transactionnel de production n'est pas disponible.
-export const CREDIT_PRICE = Object.freeze({ cvFiche: 10, cvTexte: 20, cvAdapte: 20, lettre: 30, lettreRevisionExtra: 10, retourGlobalExtra: 5, navigation: 190 });
+export const CREDIT_PRICE = Object.freeze({ cvFiche: 10, cvTexte: 20, cvAdapte: 20, lettre: 30, lettreRevisionExtra: 10, retourGlobalExtra: 5, navigation: 190, rechercheWeb: 3 });
 export const CREDIT_PACKS = Object.freeze([
   { id: 'decouverte', credits: 500, cents: 590, label: 'Découverte' },
   { id: 'recherche', credits: 1200, cents: 1290, label: 'Recherche' },
@@ -83,7 +83,9 @@ export function createCredits(store, { welcomeCredits = 250 } = {}) {
     const output = Number(tokens?.output_tokens ?? tokens?.completion_tokens);
     const rate = RATES.find(([pattern]) => pattern.test(String(model || '')))?.[1];
     const measured = Number.isFinite(input) && Number.isFinite(output) && input >= 0 && output >= 0 && Boolean(rate);
-    const item = { id, operationKey, source, model: String(model || 'inconnu'), inputTokens: measured ? input : null, outputTokens: measured ? output : null, microUsd: measured ? money(input, output, rate) : null, measured, at: now() };
+    // Recherche web de Claude : 10 $ les 1 000 recherches, en plus des tokens.
+    const searches = Number(tokens?.server_tool_use?.web_search_requests) || 0;
+    const item = { id, operationKey, source, model: String(model || 'inconnu'), inputTokens: measured ? input : null, outputTokens: measured ? output : null, microUsd: measured ? money(input, output, rate) + searches * 10_000 : null, measured, ...(searches ? { webSearches: searches } : {}), at: now() };
     state.usage.push(item); store.save(); return item;
   }
   function operationUsage(key) {

@@ -1,4 +1,4 @@
-import { renderAuth, renderAccount, renderSetup, profileFromForm } from './account.js';
+import { renderAuth, renderAccount, renderSetup, profileFromForm, renderSearchProfile } from './account.js';
 
 const appRoot = document.getElementById('app');
 // Compte connecté (adresse, accès à l'agent, étapes de démarrage) et écran d'authentification affiché.
@@ -8,6 +8,9 @@ let authScreen = null;
 let authState = { error: '', notice: '', email: '' };
 let authToken = null;
 let profileData = null;
+let offersData = null; let pistesData = null; let offersFilter = 'nouvelle';
+let searchProfile = null; let searchHistory = null; let showSearchHistory = false;
+const runTool = (name, input = {}) => api(`/api/tools/${name}`, { method: 'POST', body: { input } });
 let machine = null; // état de la machine personnelle (navigateur + agent) de l'étudiant
 let machinePoll = null;
 let view = 'new';
@@ -125,8 +128,9 @@ function render() {
   if (authScreen) { appRoot.innerHTML = renderAuth(authScreen, { ...authState, me }); return; }
   updateIdentity();
   if (view === 'new') appRoot.innerHTML = renderNew();
+  else if (view === 'offers') appRoot.innerHTML = offersData ? renderOffers() : skeleton();
   else if (view === 'machine') appRoot.innerHTML = renderMachine();
-  else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData) : skeleton();
+  else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData, renderSearchProfile(searchProfile, searchHistory, showSearchHistory)) : skeleton();
   else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
   else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action', 'cv'].includes(i.status)));
   else if (view === 'cvs') appRoot.innerHTML = renderCvs();
@@ -155,6 +159,30 @@ function updateIdentity() {
   const note = document.getElementById('sidebar-note');
   if (note) note.textContent = me.user.agentEnabled ? 'Une offre lancée peut être envoyée automatiquement.' : 'Agent bientôt disponible pour ton compte. Prépare déjà ton profil, tes CV et tes lettres.';
 }
+// ——— Offres trouvées par l'agent et pistes de recherche ———
+const OFFER_STATUS = { nouvelle: ['Nouvelle', 'pill-review'], proposee: ['Proposée', 'pill-action'], postulee: ['Postulée', 'pill-confirm'], ecartee: ['Écartée', 'pill-failed'], refusee: ['Refusée', 'pill-failed'] };
+async function loadOffers() {
+  const [list, pistes] = await Promise.all([runTool('offres_lister', { limite: 100 }), runTool('pistes_lister')]);
+  offersData = list; pistesData = pistes;
+}
+function renderOffers() {
+  const counts = Object.fromEntries(Object.keys(OFFER_STATUS).map(k => [k, offersData.filter(o => o.statut === k).length]));
+  const shown = offersData.filter(o => offersFilter === 'toutes' || o.statut === offersFilter);
+  const filters = [['nouvelle', 'Nouvelles'], ['proposee', 'Proposées'], ['postulee', 'Postulées'], ['ecartee', 'Écartées'], ['refusee', 'Refusées'], ['toutes', 'Toutes']]
+    .map(([k, label]) => `<button type="button" class="btn ${offersFilter === k ? 'btn-primary' : 'btn-outline'}" data-action="offers-filter" data-filter="${k}">${label}${k !== 'toutes' ? ` · ${counts[k]}` : ''}</button>`).join('');
+  const card = o => `<article class="card offer-card"><div class="offer-head"><div><h3>${safe(o.titre || 'Offre')}</h3><p class="muted">${[o.entreprise, o.lieu, o.contrat, o.debut && `dès ${o.debut}`].filter(Boolean).map(safe).join(' · ')}</p></div><span class="pill ${OFFER_STATUS[o.statut]?.[1] || ''}">${OFFER_STATUS[o.statut]?.[0] || safe(o.statut)}</span></div>
+    ${o.resume ? `<p class="offer-summary">${safe(o.resume)}</p>` : ''}
+    <p class="muted tiny">Trouvée ${o.trouveePar === 'agent' ? 'par l’agent' : 'par toi'} le ${new Date(o.premiereVue).toLocaleDateString('fr-FR')} · ${safe(o.piste || '')}${o.sources.length > 1 ? ` · vue sur ${o.sources.length} sites` : ''}${o.raison ? ` · « ${safe(o.raison)} »` : ''}</p>
+    <div class="button-row"><a class="btn btn-outline" href="${safe(o.url)}" target="_blank" rel="noopener noreferrer">Voir l’offre ↗</a>${o.statut !== 'postulee' ? `<button class="btn btn-primary" data-action="offer-apply" data-id="${o.id}">Postuler</button>` : ''}${['nouvelle', 'proposee'].includes(o.statut) ? `<button class="btn btn-text" data-action="offer-refuse" data-id="${o.id}">Pas intéressé</button>` : ''}${['ecartee', 'refusee'].includes(o.statut) ? `<button class="btn btn-text" data-action="offer-reset" data-id="${o.id}">Remettre en jeu</button>` : ''}</div></article>`;
+  const piste = p => `<div class="piste"><div><strong>${safe(p.cible)}</strong> <span class="muted tiny">${{ site: 'site', page: 'page', requete: 'requête' }[p.type]}${p.ajoutePar === 'etudiant' ? ' · ajoutée par toi' : ''}</span><p class="muted tiny">${p.stats.visites} visite(s) · ${p.stats.offres} offre(s) utile(s)${p.stats.bloquees ? ` · ${p.stats.bloquees} blocage(s)` : ''}${p.note ? ` · ${safe(p.note)}` : ''}</p></div><button class="btn btn-text" data-action="piste-toggle" data-cible="${safe(p.cible)}" data-type="${p.type}" data-etat="${p.etat === 'exclue' ? 'active' : 'exclue'}">${p.etat === 'exclue' ? 'Réactiver' : 'Exclure'}</button></div>`;
+  return `${heading('OFFRES TROUVÉES', 'Ce que l’agent a trouvé pour toi.', 'L’agent cherche où il le juge utile, garde en mémoire les sites qui marchent et écarte les doublons. Tu peux postuler ou écarter toi-même.')}
+  <div class="grid-2"><section><div class="button-row offers-filters">${filters}</div>${shown.length ? `<div class="stack">${shown.map(card).join('')}</div>` : '<div class="card card-pad muted">Aucune offre ici pour le moment.</div>'}</section>
+  <aside class="card card-pad"><h2 class="section-title">Où chercher</h2><p class="muted tiny">Les pistes de l’agent, de la plus productive à la moins productive. Un site exclu par toi n’est plus jamais consulté.</p>
+  ${pistesData.actives.length ? pistesData.actives.map(piste).join('') : '<p class="muted tiny">Pas encore de piste : l’agent les note au fil de ses recherches.</p>'}
+  ${pistesData.exclues.length ? `<h3 class="sp-subtitle">Exclues</h3>${pistesData.exclues.map(piste).join('')}` : ''}
+  <form id="piste-form" class="piste-form"><div class="field"><label for="piste-cible">Ajouter un site à suivre ou à exclure</label><input id="piste-cible" name="cible" placeholder="ex. jobteaser.com" required></div><div class="button-row"><button class="btn btn-secondary" type="submit" name="etat" value="active">Suivre</button><button class="btn btn-outline" type="submit" name="etat" value="exclue">Exclure</button></div></form></aside></div>`;
+}
+
 // ——— Ma machine : le navigateur personnel de l'étudiant (connexion Google, portails) ———
 function renderMachine() {
   const m = machine;
@@ -214,7 +242,7 @@ function renderCredits() {
   const modelSpend = (c.spendingByModel || []).map(row => `<div class="model-spend-row"><span>${safe(row.label)}</span><div class="model-spend-track"><span style="width:${Math.max(3, Math.round(100 * row.units / maxModelSpend))}%"></span></div><strong>${row.units}</strong></div>`).join('');
   return `${heading('MES CRÉDITS', 'Un prix clair avant chaque action.', 'Les crédits couvrent le travail des modèles et du navigateur. Les corrections manuelles et les vérifications faites par toi restent gratuites.')}
   <div class="credit-summary"><div class="card card-pad"><span class="eyebrow">UTILISABLES</span><strong>${c.available}</strong><p>crédits disponibles pour démarrer un travail</p></div><div class="card card-pad"><span class="eyebrow">EN COURS</span><strong>${c.reserved}</strong><p>crédits réservés, pas encore débités</p></div><div class="card card-pad"><span class="eyebrow">TOTAL</span><strong>${c.balance}</strong><p>solde avant les réservations en cours</p></div></div>
-  <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Combien coûte chaque action ?</h2><table class="fields-table credit-table"><tbody>${rows.map(([label, price]) => `<tr><td>${safe(label)}</td><td><strong>${safe(price)}</strong></td></tr>`).join('')}</tbody></table><p class="footnote">Avec tes choix actuels, un premier dossier avec fiche de CV, CV adapté, lettre et navigation coûte ${c.prices.cvFiche + c.prices.cvAdapte + c.prices.lettre + c.prices.navigation} crédits. Une navigation exceptionnellement longue demande ton accord avant tout supplément. L’envoi après validation n’ajoute rien. Le même lien rouvre son dossier sans nouveau débit.</p><button class="btn btn-outline" type="button" data-nav="models">Comparer et choisir les modèles →</button></section>
+  <div class="grid-2"><section class="card card-pad"><h2 class="section-title">Combien coûte chaque action ?</h2><table class="fields-table credit-table"><tbody>${rows.map(([label, price]) => `<tr><td>${safe(label)}</td><td><strong>${safe(price)}</strong></td></tr>`).join('')}</tbody></table><p class="footnote">Avec tes choix actuels, un premier dossier avec fiche de CV, CV adapté, lettre et navigation coûte ${c.prices.cvFiche + c.prices.cvAdapte + c.prices.lettre + c.prices.navigation} crédits. Une navigation exceptionnellement longue demande ton accord avant tout supplément. L’envoi automatique n’ajoute rien. Le même lien rouvre son dossier sans nouveau débit.</p><button class="btn btn-outline" type="button" data-nav="models">Comparer et choisir les modèles →</button></section>
   <section class="card card-pad"><h2 class="section-title">Packs prévus</h2>${c.paymentsAvailable ? '' : '<div class="alert alert-info"><strong>Crédits de découverte</strong>Les achats ne sont pas encore ouverts. Les crédits de bienvenue te permettent de tester le parcours pendant le pilote.</div>'}<div class="credit-packs">${c.packs.map(p => `<div class="credit-pack"><strong>${safe(p.label)} · ${p.credits} crédits</strong><span>${(p.cents / 100).toFixed(2).replace('.', ',')} €</span></div>`).join('')}</div><p class="footnote">Tarifs indicatifs TTC. Aucun paiement ne peut être fait depuis cette version du dashboard.</p></section></div>
   ${modelSpend ? `<section class="card card-pad letters-section"><h2 class="section-title">Crédits utilisés par modèle principal</h2>${modelSpend}<p class="footnote">Les anciens travaux sans modèle enregistré restent dans l’historique ci-dessous.</p></section>` : ''}
   <section class="card card-pad letters-section"><h2 class="section-title">Historique des crédits</h2>${c.reservations.length ? `<div class="alert alert-info"><strong>Travaux en cours</strong>${c.reservations.map(r => `${safe(r.label)} · ${creditLabel(r.units)} réservés`).join('<br>')}</div>` : ''}${c.entries.length ? `<div class="credit-history">${c.entries.map(e => `<div><span>${safe(e.label)}<small>${new Date(e.at).toLocaleString('fr-FR')}</small></span><strong class="${e.units < 0 ? 'credit-spent' : 'credit-added'}">${e.units > 0 ? '+' : ''}${e.units}</strong></div>`).join('')}</div>` : '<p class="muted tiny">Aucun mouvement pour le moment.</p>'}<p class="footnote">Une génération qui échoue avant de produire un résultat ne débite pas de crédits. Une réservation n’est pas un paiement.</p></section>`;
@@ -430,9 +458,11 @@ async function go(next, id) {
   window.scrollTo(0, 0);
   try {
     if (view === 'machine') { machine = await api('/api/machine'); scheduleMachinePoll(); }
+    if (view === 'offers') await loadOffers();
     if (view === 'account' || view === 'new') {
       const [nextMe, nextProfile] = await Promise.all([api('/api/auth/me', { silent: true }), api('/api/account/profile')]);
       me = nextMe; csrf = me.csrf; profileData = nextProfile.profile;
+      if (view === 'account') { searchProfile = await runTool('recherche_profil_lire'); searchHistory = showSearchHistory ? await runTool('recherche_profil_historique') : null; }
     }
     const [nextList, nextCurrent, nextCvs, nextPhoto, nextLetters, nextCredits, nextModels] = await Promise.all([
       api('/api/applications'),
@@ -556,6 +586,35 @@ document.addEventListener('click', async event => {
     } catch { toast('Les alertes du navigateur ne sont pas disponibles ici. Le dashboard affichera les actions requises.', 'info'); }
     render(); return;
   }
+  if (action === 'offers-filter') { offersFilter = button.dataset.filter; return render(); }
+  if (['offer-apply', 'offer-refuse', 'offer-reset', 'piste-toggle'].includes(action)) {
+    const restore = busy(button);
+    try {
+      if (action === 'offer-apply') {
+        const offre = offersData.find(o => o.id === button.dataset.id);
+        const created = await api('/api/applications', { method: 'POST', body: { url: offre.url } });
+        await runTool('offre_statut', { offreId: offre.id, statut: 'postulee', raison: 'Lancée depuis le dashboard' });
+        return go('application', created.id);
+      }
+      if (action === 'offer-refuse') {
+        const raison = prompt('Pourquoi cette offre ne t’intéresse pas ? (l’agent en tiendra compte)') || '';
+        const offre = offersData.find(o => o.id === button.dataset.id);
+        await runTool('offre_statut', { offreId: offre.id, statut: 'refusee', ...(raison ? { raison } : {}) });
+        if (raison) await runTool('recherche_profil_modifier', { refus_ajouter: [{ offre: `${offre.titre} · ${offre.entreprise || ''}`.slice(0, 200), raison }], raison: 'Offre refusée dans le dashboard' });
+      }
+      if (action === 'offer-reset') await runTool('offre_statut', { offreId: button.dataset.id, statut: 'nouvelle' });
+      if (action === 'piste-toggle') await runTool('piste_regler', { cible: button.dataset.cible, type: button.dataset.type, etat: button.dataset.etat });
+      await loadOffers(); render();
+    } catch (error) { restore(); fail(error); }
+    return;
+  }
+  if (action === 'sp-history') { showSearchHistory = !showSearchHistory; searchHistory = showSearchHistory ? await runTool('recherche_profil_historique') : null; return render(); }
+  if (action === 'sp-restore') {
+    const restore = busy(button, 'Retour…');
+    try { searchProfile = await runTool('recherche_profil_restaurer', { version: Number(button.dataset.version), raison: 'Choisi dans le dashboard' }); searchHistory = await runTool('recherche_profil_historique'); toast('Version restaurée.'); render(); }
+    catch (error) { restore(); fail(error); }
+    return;
+  }
   if (action === 'sample') { document.getElementById('offer-url').value = 'https://httpbin.org/forms/post'; toast('Lien du formulaire de test ajouté.', 'info', 2500); return; }
   if (action === 'open-machine') return openMachine(button, !machine?.google?.ready);
   if (action === 'google-connect') return openMachine(button, true);
@@ -622,7 +681,7 @@ document.addEventListener('change', event => {
 
 const SUBMIT_LABELS = {
   'signin-form': 'Connexion…', 'signup-form': 'Création du compte…', 'forgot-form': 'Envoi…', 'reset-form': 'Enregistrement…',
-  'profile-form': 'Enregistrement…', 'password-form': 'Changement…', 'delete-form': 'Suppression…', 'offer-form': 'Lancement de l’agent…', 'cv-upload-form': 'Lecture du CV par l’IA…', 'cv-elsewhere-form': 'Lecture et réévaluation…',
+  'profile-form': 'Enregistrement…', 'sp-form': 'Rédaction par l’IA…', 'password-form': 'Changement…', 'delete-form': 'Suppression…', 'offer-form': 'Lancement de l’agent…', 'cv-upload-form': 'Lecture du CV par l’IA…', 'cv-elsewhere-form': 'Lecture et réévaluation…',
   'cv-text-form': 'Mise en page…', 'photo-upload-form': 'Préparation de la photo…', 'release-form': 'L’agent reprend…', 'answer-form': 'Envoi de ta réponse…', 'type-form': 'Saisie…',
   'letter-example-form': 'Enregistrement…', 'letter-generate-form': 'Rédaction…', 'letter-feedback-form': 'Analyse du retour…', 'letter-prompt-form': 'Enregistrement…',
 };
@@ -630,8 +689,8 @@ const SUBMIT_LABELS = {
 document.addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.target;
-  const data = Object.fromEntries(new FormData(form));
-  const button = form.querySelector('button[type=submit]');
+  const data = Object.fromEntries(new FormData(form, event.submitter?.name ? event.submitter : undefined));
+  const button = event.submitter || form.querySelector('button[type=submit]');
   const label = SUBMIT_LABELS[form.id] || (form.classList.contains('cv-edit-form') ? 'Enregistrement…' : form.classList.contains('cv-generate-form') ? 'Lancement de la génération…' : null);
   const restore = busy(button, label);
   try {
@@ -788,6 +847,17 @@ async function handleAccountForm(form, data, restore) {
     if (form.id === 'reset-form') {
       const result = await authCall('/api/auth/reset', { token: authToken, password: data.password });
       authToken = null; history.replaceState(null, '', '/'); showAuth('login', { notice: result.message }); return true;
+    }
+    if (form.id === 'piste-form') {
+      const etat = data.etat === 'exclue' ? 'exclue' : 'active';
+      await runTool('piste_regler', { cible: data.cible, type: 'site', etat, note: etat === 'exclue' ? 'Exclu par l’étudiant' : 'Ajouté par l’étudiant' });
+      await loadOffers(); toast(etat === 'exclue' ? 'Site exclu : l’agent ne le consultera plus.' : 'Site ajouté aux pistes de l’agent.'); restore(); render(); return true;
+    }
+    if (form.id === 'sp-form') {
+      const result = await runTool('recherche_profil_rediger', data.consignes ? { consignes: data.consignes } : {});
+      searchProfile = result; if (showSearchHistory) searchHistory = await runTool('recherche_profil_historique');
+      toast(result.questions?.length ? `Profil mis à jour. Pour l’affiner : ${result.questions.join(' ')}` : 'Profil de recherche mis à jour.', 'success');
+      restore(); render(); return true;
     }
     if (form.id === 'profile-form') {
       const result = await api('/api/account/profile', { method: 'POST', body: { profile: profileFromForm(data) } });

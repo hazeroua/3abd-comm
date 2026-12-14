@@ -64,6 +64,9 @@ export function startFakeGateway({ port = 0, token = 'test-token', delayMs = 30 
     } else if (/a pris la main/.test(output) || /a pris la main/.test(String(body.input))) {
       await text('→ J’observe la page après ta prise de main\n');
       await call('dossier_pret', report);
+    } else if (/La page du navigateur a changé/.test(output) || /La page du navigateur a changé/.test(String(body.input))) {
+      await text('→ La page a changé : je reprends\n');
+      await call('dossier_pret', report);
     } else if (/Réponse de l'étudiant/.test(output)) {
       await text('→ Je reprends avec ta réponse\n→ Je termine le formulaire\n');
       await call('dossier_pret', report);

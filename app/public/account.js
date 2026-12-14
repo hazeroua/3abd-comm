@@ -52,9 +52,25 @@ export function renderSetup(me) {
   ${steps.map(([key, title, text, nav]) => `<button type="button" class="setup-step ${me.setup[key] ? 'is-done' : ''}" data-nav="${nav}"><span class="setup-check">${me.setup[key] ? '✓' : ''}</span><span><strong>${title}</strong><small>${text}</small></span><span aria-hidden="true">→</span></button>`).join('')}</section>`;
 }
 
-export function renderAccount(me, profile) {
+// « Ce que je cherche » : le profil de recherche que l'agent lit et tient à jour.
+export function renderSearchProfile(sp, history, showHistory) {
+  if (!sp) return '';
+  const who = { agent: 'l’agent', etudiant: 'toi', systeme: '3abd' }[sp.par] || '—';
+  const meta = sp.version ? `Version ${sp.version} · modifiée par ${who} le ${new Date(sp.modifieLe).toLocaleDateString('fr-FR')}${sp.raison ? ` · « ${safe(sp.raison)} »` : ''}` : 'Pas encore rédigé.';
+  const missing = sp.manque?.length ? `<p class="muted tiny">À préciser : ${sp.manque.map(safe).join(', ')}.</p>` : '';
+  const hist = showHistory && history ? `<div class="sp-history">${history.map(h => `<div class="sp-version"><span><strong>v${h.v}</strong> · ${new Date(h.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} · ${{ agent: 'agent', etudiant: 'toi', systeme: '3abd' }[h.by] || h.by}${h.reason ? ` · ${safe(h.reason)}` : ''}</span>${h.v !== sp.version ? `<button type="button" class="btn btn-text" data-action="sp-restore" data-version="${h.v}">Revenir à cette version</button>` : '<span class="muted tiny">actuelle</span>'}</div>`).join('')}</div>` : '';
+  return `<section class="card card-pad sp-card"><h2 class="section-title">Ce que je cherche</h2>
+  <p class="muted tiny">C’est ce que l’agent lit avant de chercher et de trier les offres. Il le met à jour de lui-même quand tu lui dis quelque chose d’utile ; tu peux revenir à une version précédente.</p>
+  <p class="muted tiny">${meta}</p>${missing}
+  ${sp.version ? `<pre class="sp-prompt">${safe(sp.prompt.replace(/\*\*/g, "").replace(/^#+ /gm, ""))}</pre>` : ''}
+  <form id="sp-form"><div class="field"><label for="sp-consignes">${sp.version ? 'Qu’est-ce qui change ?' : 'Dis en quelques mots ce que tu cherches (facultatif)'}</label><textarea id="sp-consignes" name="consignes" rows="3" placeholder="Ex. stage marketing de 6 mois à Lyon dès mars, plutôt petites équipes, pas de banque"></textarea></div>
+  <div class="button-row"><button class="btn btn-primary" type="submit">${sp.version ? 'Mettre à jour avec l’IA' : 'Rédiger avec l’IA'}</button>${sp.version ? `<button type="button" class="btn btn-outline" data-action="sp-history">${showHistory ? 'Masquer l’historique' : 'Historique'}</button>` : ''}</div></form>${hist}</section>`;
+}
+
+export function renderAccount(me, profile, extra = '') {
   const p = profile || {};
   return `<div class="page-heading"><p class="eyebrow">MON COMPTE</p><h1 class="page-title">Ton profil et tes données.</h1><p class="lead">Le profil sert à remplir les formulaires. Tu peux tout exporter ou tout supprimer quand tu veux.</p></div>
+  ${extra}
   <div class="grid-2 account-grid"><section class="card card-pad"><h2 class="section-title">Mon profil de candidature</h2>
   <form id="profile-form">${FIELDS.map(([key, label, type, required]) => `<div class="field"><label for="pf-${key}">${label}${required ? ' *' : ''}</label><input id="pf-${key}" name="${key}" type="${type}" value="${safe(p[key])}" ${required ? 'required' : ''}></div>`).join('')}
   ${LISTS.map(([key, label]) => `<div class="field"><label for="pf-${key}">${label}</label><textarea id="pf-${key}" name="${key}" rows="3">${safe((p[key] || []).join('\n'))}</textarea></div>`).join('')}

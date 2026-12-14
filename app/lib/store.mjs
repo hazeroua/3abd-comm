@@ -19,6 +19,10 @@ export function createStore(dataDir) {
   if (!Array.isArray(state.credit.entries)) state.credit.entries = [];
   if (!Array.isArray(state.credit.reservations)) state.credit.reservations = [];
   if (!Array.isArray(state.credit.usage)) state.credit.usage = [];
+  if (!Array.isArray(state.toolCalls)) state.toolCalls = [];
+  if (!state.searchProfile || !Array.isArray(state.searchProfile.versions)) state.searchProfile = { versions: [] };
+  if (!Array.isArray(state.offers)) state.offers = [];
+  if (!Array.isArray(state.pistes)) state.pistes = [];
 
   function persist() {
     const temp = `${file}.tmp`;
@@ -55,6 +59,12 @@ export function createStore(dataDir) {
     addLetter(item) { state.letters.push(item); persist(); return item; },
     addLetterPromptVersion(item) { state.letterPromptVersions.push(item); persist(); return item; },
     credit: () => state.credit,
+    // Journal des appels d'outils (agent, dashboard, Telegram) : les 500 derniers.
+    logTool(entry) { state.toolCalls.push(entry); if (state.toolCalls.length > 500) state.toolCalls.splice(0, state.toolCalls.length - 500); persist(); },
+    toolCalls: () => state.toolCalls,
+    searchProfileState: () => state.searchProfile,
+    offers: () => state.offers,
+    pistes: () => state.pistes,
   };
 }
 

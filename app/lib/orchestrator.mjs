@@ -646,6 +646,43 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   }
 
   // Pendant une prise de main, l'image du navigateur se rafraîchit aussi.
+  // Étapes faites par l'étudiant dans son navigateur (CAPTCHA, connexion, vérification) : dès que la page
+  // change et reste stable, l'agent reprend seul, sans attendre « Rendre la main ». L'agent ne contourne
+  // jamais ces étapes : il attend que l'étudiant les fasse.
+  const HUMAN_STEPS = new Set(['captcha', 'prise_de_main', 'verification', 'compte']);
+  const watched = new Map(); // id -> { baseline, last, stable }
+  const AUTO_RESUME = "La page du navigateur a changé depuis ta demande : l'étudiant a sans doute fait l'étape demandée. Observe la page actuelle. Si l'étape est franchie, continue la candidature là où tu en étais. Sinon, appelle de nouveau action_requise en disant précisément ce qui manque. Ne cherche jamais à contourner un CAPTCHA.";
+  let watching = false;
+  const humanTimer = setInterval(async () => {
+    if (watching || !browserFiles?.enabled || !browserFiles.pagesSignature) return;
+    const waiting = store.all().filter(item => item.status === 'action' && HUMAN_STEPS.has(item.action?.type));
+    for (const id of watched.keys()) if (!waiting.some(item => item.id === id)) watched.delete(id);
+    if (!waiting.length || lane.busy) return;
+    watching = true;
+    try {
+      const signature = await browserFiles.pagesSignature();
+      if (signature === null) return;
+      for (const item of waiting) {
+        const state = watched.get(item.id);
+        if (!state) { watched.set(item.id, { baseline: signature, last: signature, stable: 0 }); continue; }
+        state.stable = signature === state.last ? state.stable + 1 : 0;
+        state.last = signature;
+        if (signature !== state.baseline && state.stable >= 1) { watched.delete(item.id); autoResume(item); }
+      }
+    } catch { /* machine en veille ou navigateur occupé : on réessaie au prochain passage */ }
+    finally { watching = false; }
+  }, Number(process.env.HUMAN_STEP_POLL_MS || 5000));
+  humanTimer.unref?.();
+  function autoResume(item) {
+    if (item.status !== 'action') return;
+    const callId = item.pendingCall?.callId;
+    const answerPending = item.pendingCall?.name === 'action_requise' && callId;
+    item.action = null;
+    setStatus(item, 'queued');
+    event(item, 'info', 'La page a changé dans ton navigateur : l’agent reprend.');
+    enqueue(item.id, async signal => { setStatus(item, 'running'); await agentStep(item, answerPending ? fco(callId, AUTO_RESUME) : AUTO_RESUME, signal, Boolean(answerPending)); });
+  }
+
   const controlTimer = setInterval(() => { const item = inControl(); if (item && !lane.busy) refreshCapture(item.id); }, captureEveryMs);
   controlTimer.unref?.();
 
@@ -718,6 +755,6 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     isBusy: () => lane.busy, queueLength: () => lane.queue.length, ACTIVE,
     // Fermeture d'un espace (compte supprimé) : retire ses travaux en attente de la file commune.
-    dispose() { lane.queue = lane.queue.filter(entry => entry.owner !== me); lane.members.delete(me); clearInterval(controlTimer); listeners.clear(); },
+    dispose() { lane.queue = lane.queue.filter(entry => entry.owner !== me); lane.members.delete(me); clearInterval(controlTimer); clearInterval(humanTimer); listeners.clear(); },
   };
 }

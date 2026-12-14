@@ -13,6 +13,7 @@ L'agent fait l'essentiel, mais **l'étudiant garde la main** : tout ce que fait 
 
 ## Principes
 
+- **L'agent agit de lui-même.** S'il apprend quelque chose d'utile (une préférence dite en passant sur Telegram, une expérience racontée, un goût de style pour les lettres), il met à jour le profil, le CV ou le prompt concerné sans attendre qu'on le lui demande. Chaque changement garde son auteur et sa raison, et l'étudiant peut revenir en arrière. Les descriptions des outils le lui disent explicitement.
 - **Peu de messages, tous utiles.** Un message Telegram = une information nouvelle ou une décision à prendre. Pas d'accusé de réception, pas de « je travaille dessus ».
 - **Jamais d'envoi sans validation explicite** de l'étudiant, sur un dossier figé (CV, lettre, réponses). Toute modification annule la validation.
 - **Un seul système d'outils** : l'agent et le dashboard passent par les mêmes outils. Tout ce que l'agent fait, l'étudiant peut le faire ou le défaire à la main dans le dashboard.
@@ -135,3 +136,10 @@ Un **agent de profil** le rédige au départ (CV + profil + questions), puis pro
 - **Recherche web** : outil de recherche du modèle (activé sur la clé Anthropic) ou API de recherche ; coût par recherche à suivre dans le cockpit.
 - **API d'offres (facultatif)** : France Travail (compte développeur et licence), Adzuna (compte gratuit), seulement si le volume le justifie.
 - **Valeurs par défaut** : 2 veilles par jour, 5 offres au plus par jour, heures calmes 21 h – 8 h.
+
+## Avancement
+
+- **Lot A (outillage) — fait.** `app/lib/tools/registry.mjs` (registre : niveaux, origines, validation, idempotence, journal) et `app/lib/tools/catalog.mjs` (34 outils : profil, CV, photo, lettres, dossiers, machine, crédits, journal). Les routes du dashboard pour le profil, les CV, la photo, les lettres et les dossiers passent par le registre ; `GET /api/tools` liste les outils, `POST /api/tools/<nom>` en appelle un. Seule la prise de main (souris, clavier) reste une route propre au dashboard. `dossier_valider_envoi` n'est appelable que depuis le dashboard ou Telegram, jamais par l'agent.
+- **Profil de recherche (J5-04) — fait.** `app/lib/search-profile.mjs` : profil structuré (postes, secteurs, contrats, durée, début, lieux, télétravail, rémunération, critères bloquants, signaux positifs, entreprises ciblées ou exclues, refus et raisons), rendu en Markdown pour le modèle, versionné (auteur, raison, changements). Outils `recherche_profil_lire`, `recherche_profil_modifier` (l'agent l'utilise de lui-même), `recherche_profil_rediger` (rédaction par le modèle + questions sur ce qui manque), `recherche_profil_historique`, `recherche_profil_restaurer`. Carte « Ce que je cherche » dans « Mon compte ».
+- **Recherche d'offres libre (J5-05) — fait.** `app/lib/web.mjs` (recherche web par l'outil de recherche de Claude, lecture de pages publiques avec blocage de toute adresse interne vérifié à la connexion, extraction du texte, des liens et des offres schema.org) et `app/lib/offers.mjs` (offres dédoublonnées par lien canonique puis entreprise + intitulé + ville ; pistes avec statistiques ; sites exclus par l'étudiant jamais réactivés par l'agent). Outils : `web_rechercher` (3 crédits), `web_lire` (mode direct ou dans le navigateur de l'étudiant, onglet en arrière-plan, rien n'est cliqué ni saisi), `offre_enregistrer`, `offres_lister`, `offre_detail`, `offre_statut`, `pistes_lister`, `piste_noter`, `piste_regler`. Vue « Offres trouvées » avec « Où chercher ».
+- **Étapes faites par l'étudiant** (CAPTCHA, connexion, vérification) : dès que la page change dans son navigateur et reste stable, l'agent reprend seul, sans attendre « Rendre la main ». Le lien Telegram vers « Ma machine » viendra avec le bot (J5-08).
