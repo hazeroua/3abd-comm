@@ -180,3 +180,17 @@ button.avatar{border:0;cursor:pointer}
 .account-row p{margin:5px 0 12px}
 .portal-secret{display:block;width:100%;margin-top:10px;padding:10px 12px;border:1px solid #dce5de;border-radius:10px;font-size:13px}
 .portal-secret[hidden]{display:none}
+
+/* Questions du formulaire et « Mes réponses » */
+.question-field select,.answer-row select{width:100%}
+.check-line{display:flex;gap:8px;align-items:center;font-size:13px;font-weight:500;color:#4b625e;margin-top:6px}
+.check-line input{width:auto}
+.req{color:#c0533b}
+.answers-card{margin-bottom:24px}
+.answer-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(160px,1.2fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid #e7ece9}
+.answer-row .field{margin:0}
+.answer-label{display:flex;flex-direction:column;gap:2px}
+.answer-actions{display:flex;gap:6px}
+.answer-add{margin-top:14px}
+.answer-add summary{cursor:pointer;font-weight:700;color:#24584f}
+@media (max-width:760px){.answer-row{grid-template-columns:1fr}}

@@ -249,7 +249,11 @@ ${tenant.searchProfile.markdown()}`;
       } else if (item.status === 'confirmed') post(tenant, { role: 'systeme', forAgent: true, text: `Candidature envoyée : « ${name} ». ${item.result?.reference ? `Référence ${item.result.reference}.` : ''}`.trim(), buttons: [open] });
       else if (item.status === 'uncertain') post(tenant, { role: 'systeme', forAgent: true, text: `Envoi incertain pour « ${name} » : le portail n'a pas confirmé. Vérifie avant de recommencer.`, buttons: [open] });
       else if (item.status === 'failed') post(tenant, { role: 'systeme', forAgent: true, text: `Candidature impossible pour « ${name} » : ${item.result?.raison || item.result?.note || 'voir le dossier'}.`, buttons: [open] });
-      else if (item.status === 'action' && item.action && ['captcha', 'prise_de_main', 'verification', 'compte'].includes(item.action.type)) {
+      else if (item.status === 'action' && item.action?.type === 'questions') {
+        const n = item.action.questions?.length || 0;
+        ask({ role: 'systeme', forAgent: true, text: `« ${name} » : le formulaire demande ${n > 1 ? `${n} informations que je n'ai pas` : 'une information que je n’ai pas'} (${(item.action.questions || []).map(q => q.libelle).join(' · ')}). Réponds une fois : je les garde pour tes prochaines candidatures.`,
+          buttons: [{ id: randomUUID(), label: 'Répondre', kind: 'nav', nav: 'application', dossierId: id }] });
+      } else if (item.status === 'action' && item.action && ['captcha', 'prise_de_main', 'verification', 'compte'].includes(item.action.type)) {
         ask({ role: 'systeme', forAgent: true, text: `« ${name} » : ${item.action.message || 'une étape demande ton intervention'}. Fais-la dans ton navigateur : je reprends seul dès que la page change.`, buttons: [{ id: randomUUID(), label: 'Ouvrir Ma machine', kind: 'nav', nav: 'machine' }, open] });
       } else if ((item.status === 'action' || item.status === 'cv') && state.messages.some(m => m.role === 'etudiant')) {
         // Question du formulaire ou CV à revoir : l'agent essaie de résoudre lui-même, sinon il demande.

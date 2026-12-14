@@ -67,13 +67,18 @@ export function startFakeGateway({ port = 0, token = 'test-token', delayMs = 30 
     } else if (/La page du navigateur a changé/.test(output) || /La page du navigateur a changé/.test(String(body.input))) {
       await text('→ La page a changé : je reprends\n');
       await call('dossier_pret', report);
-    } else if (/Réponse de l'étudiant/.test(output)) {
+    } else if (/Réponses de l'étudiant/.test(output) || /Réponse de l'étudiant/.test(output)) {
       await text('→ Je reprends avec ta réponse\n→ Je termine le formulaire\n');
       await call('dossier_pret', report);
     } else {
       await text("→ Je remplis le formulaire\n");
       await text('→ Je remplis le champ Nom\n');
       if (/main/.test(url) && !/Reprends/.test(String(body.input))) await call('action_requise', { type: 'prise_de_main', message: 'Connecte-toi au portail avec ton mot de passe.' });
+      else if (/questions/.test(url)) await call('action_requise', { type: 'questions', message: 'Trois champs obligatoires ne sont pas dans ton profil.', questions: [
+        { cle: 'annees_experience_apres_bac5', libelle: 'Années d’expérience après Bac+5', type: 'nombre' },
+        { cle: 'consentement_traitement_donnees', libelle: 'J’accepte le traitement de mes données par le recruteur', type: 'oui_non' },
+        { cle: 'disponibilite', libelle: 'Disponibilité', type: 'choix', options: ['Immédiate', 'Sous 1 mois', 'Sous 3 mois'] },
+        { cle: 'pourquoi_nous', libelle: 'Pourquoi notre entreprise ?', type: 'texte_long', reutilisable: false, obligatoire: false } ] });
       else if (/compte/.test(url)) await call('action_requise', { type: 'question', message: 'Le portail demande une date de disponibilité absente du profil.', question: 'Quelle date de disponibilité indiquer ?' });
       else await call('dossier_pret', report);
     }
