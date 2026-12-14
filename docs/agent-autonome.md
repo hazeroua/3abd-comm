@@ -76,7 +76,7 @@ Un **agent de profil** le rédige au départ (CV + profil + questions), puis pro
 - **Mémoire des pistes** : pour chaque étudiant, l'agent note les sites et recherches qui ont donné de bonnes offres (et ceux qui n'ont rien donné), et y revient en priorité. Visible et modifiable dans le dashboard (« Où chercher » : l'étudiant peut ajouter ou exclure un site).
 - **Accélérateurs facultatifs** : des API d'offres (France Travail, Adzuna…) peuvent être branchées comme outils supplémentaires si elles apportent du volume ; l'agent n'en dépend pas.
 - **Connexion** : avec le mandat de l'étudiant (voir plus bas), l'agent se connecte aux sites avec son compte Google ou crée un compte quand c'est nécessaire.
-- **Limites** : l'agent ne contourne ni les CAPTCHA ni les protections anti-robots. Face à l'un d'eux, il passe la main à l'étudiant pour ce seul geste (Telegram → « Ma machine »), puis reprend. Budget de recherches et de pages lues par jour.
+- **Limites** : face à un CAPTCHA, l'agent essaie de le résoudre dans l'interface visible, avec deux tentatives au maximum. Il ne contourne pas les protections anti-robots et ne fait pas appel à un service externe de résolution. Si le défi reste impossible, il passe la main à l'étudiant pour ce geste, puis reprend. Budget de recherches et de pages lues par jour.
 
 - **Chaîne** : pistes choisies par l'agent → normalisation (intitulé, entreprise, lieu, contrat, dates, lien) → dédoublonnage (lien canonique, entreprise + intitulé + ville) → filtre dur (critères bloquants) → score par le modèle avec le prompt de profil (note + 2 raisons + 1 réserve) → seuil.
 - Les offres sous le seuil restent visibles dans le dashboard (« écartées ») pour régler le seuil.
