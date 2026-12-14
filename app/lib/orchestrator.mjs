@@ -495,7 +495,12 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
       if (call.args.offre) item.offre = call.args.offre;
       await keepCapture(item, 'formulaire-rempli');
       settleNavigation(item, true);
-      if (item.autoSubmit && queueSubmission(item, 'lancement')) return;
+      // Un dossier lancé avant l'activation doit suivre la règle actuelle quand
+      // l'agent atteint l'envoi, même si son ancien état n'a pas autoSubmit.
+      if (autoSubmit) {
+        item.autoSubmit = true;
+        if (queueSubmission(item, 'lancement')) return;
+      }
       setStatus(item, 'review');
       event(item, 'info', 'Formulaire rempli. Dossier prêt à relire, rien n’a été envoyé.');
     } else if (call.name === 'action_requise') {

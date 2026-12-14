@@ -5,6 +5,7 @@ import { startFakeGateway } from './fake-gateway.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { once } from 'node:events';
 import { createStore } from '../lib/store.mjs';
 import { createOrchestrator } from '../lib/orchestrator.mjs';
 
@@ -61,4 +62,37 @@ test('un dossier récemment prêt reprend son envoi après la mise à jour', asy
     assert.equal(item.status, 'confirmed');
     assert.equal(submissions, 1);
   } finally { orchestrator.dispose(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('un dossier lancé avant la mise à jour part automatiquement quand son formulaire est prêt', async () => {
+  const gateway = await startFakeGateway();
+  let app = await startApp(4499, { AUTO_SUBMIT: '0', OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token });
+  try {
+    let user = await loginDemo(app);
+    const created = await user.call('/api/applications', { url: 'https://portail.test/offre-en-cours' });
+    assert.equal(created.status, 201);
+    const deadline = Date.now() + 10000;
+    let item;
+    while (Date.now() < deadline) {
+      item = (await user.call(`/api/applications/${created.json.id}`)).json;
+      if (item.status === 'cv') break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(item.status, 'cv');
+    const dataDir = app.dataDir;
+    const exited = once(app.child, 'exit');
+    app.child.kill();
+    await exited;
+    app = await startApp(4500, { DATA_DIR: dataDir, AUTO_SUBMIT: '1', OPENCLAW_GATEWAY_URL: gateway.url, OPENCLAW_GATEWAY_TOKEN: gateway.token });
+    user = await loginDemo(app);
+    assert.equal((await user.call(`/api/applications/${item.id}/cv`, { action: 'skip' })).status, 200);
+    while (Date.now() < deadline) {
+      item = (await user.call(`/api/applications/${item.id}`)).json;
+      if (['confirmed', 'uncertain', 'failed', 'interrupted'].includes(item.status)) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(item.status, 'confirmed');
+    assert.equal(item.autoSubmit, true);
+    assert.equal(gateway.stats.submits, 1);
+  } finally { app.child.kill(); gateway.server.close(); }
 });
