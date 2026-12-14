@@ -6,6 +6,7 @@ export function publicView(item, full = false) {
     id: item.id, url: item.url, status: item.status, autoSubmit: Boolean(item.autoSubmit), offre: item.offre, createdAt: item.createdAt, updatedAt: item.updatedAt,
     action: item.action, result: item.result, submitAttempted: item.submitAttempted,
     cv: item.cv ? { cvId: item.cv.cvId, nom: item.cv.nom, verdict: item.cv.verdict, fige: item.cv.fige, choix: item.cv.choix, depose: item.cv.depose, generation: item.cv.generation, erreurGeneration: item.cv.erreurGeneration, proposition: item.cv.proposition } : null,
+    machineReveil: item.machineReveil || null,
     creditBudgetReached: Boolean(item.creditBudgetReached),
     creditReserved: Boolean(item.creditNavigationKey),
     navigationExtraPrice: item.modelChoiceBrowser ? Math.ceil(100 * quote('browser', item.modelChoiceBrowser) / 190) : 100,

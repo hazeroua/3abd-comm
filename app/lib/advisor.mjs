@@ -227,18 +227,30 @@ ${tenant.searchProfile.markdown()}`;
       if (!item) return;
       const state = stateOf(tenant);
       const key = `${item.status}:${item.updatedAt?.slice(0, 16)}`;
-      if (state.notified[id]?.status === item.status) return;
+      const previous = state.notified[id];
+      if (previous?.status === item.status) return;
       state.notified[id] = { status: item.status, key };
       const name = item.offre ? `${item.offre.intitule} · ${item.offre.entreprise}` : item.url;
       const open = { id: randomUUID(), label: 'Voir le dossier', kind: 'nav', nav: 'application', dossierId: id };
+      // La demande précédente (étape à faire, envoi à valider) est réglée : on la ferme et on le dit.
+      if (previous?.messageId) {
+        const asked = state.messages.find(m => m.id === previous.messageId);
+        if (asked && !asked.done) {
+          const human = previous.status === 'action';
+          asked.done = { at: new Date().toISOString(), text: human ? 'Fait, j’ai repris.' : item.status === 'running' || item.status === 'sending' ? 'Validé, envoi en cours.' : 'Réglé.' };
+          for (const b of asked.buttons || []) if (b.kind !== 'nav') b.used = true;
+          if (human && ['running', 'queued', 'sending', 'review', 'cv'].includes(item.status)) post(tenant, { role: 'systeme', text: `C’est bon pour « ${name} » : l’étape est faite, je reprends le dossier.`, buttons: [open] });
+        }
+      }
+      const ask = message => { state.notified[id].messageId = post(tenant, message).id; };
       if (item.status === 'review') {
-        post(tenant, { role: 'systeme', forAgent: true, text: `À valider : « ${name} ». Le formulaire est rempli, rien n'est envoyé. Relis le dossier puis valide.`,
+        ask({ role: 'systeme', forAgent: true, text: `À valider : « ${name} ». Le formulaire est rempli, rien n'est envoyé. Relis le dossier puis valide.`,
           buttons: [{ id: randomUUID(), label: 'Valider l’envoi', kind: 'valider', dossierId: id, reportHash: item.reportHash }, open] });
       } else if (item.status === 'confirmed') post(tenant, { role: 'systeme', forAgent: true, text: `Candidature envoyée : « ${name} ». ${item.result?.reference ? `Référence ${item.result.reference}.` : ''}`.trim(), buttons: [open] });
       else if (item.status === 'uncertain') post(tenant, { role: 'systeme', forAgent: true, text: `Envoi incertain pour « ${name} » : le portail n'a pas confirmé. Vérifie avant de recommencer.`, buttons: [open] });
       else if (item.status === 'failed') post(tenant, { role: 'systeme', forAgent: true, text: `Candidature impossible pour « ${name} » : ${item.result?.raison || item.result?.note || 'voir le dossier'}.`, buttons: [open] });
       else if (item.status === 'action' && item.action && ['captcha', 'prise_de_main', 'verification', 'compte'].includes(item.action.type)) {
-        post(tenant, { role: 'systeme', forAgent: true, text: `« ${name} » : ${item.action.message || 'une étape demande ton intervention'}. Fais-la dans ton navigateur : je reprends seul dès que la page change.`, buttons: [{ id: randomUUID(), label: 'Ouvrir Ma machine', kind: 'nav', nav: 'machine' }, open] });
+        ask({ role: 'systeme', forAgent: true, text: `« ${name} » : ${item.action.message || 'une étape demande ton intervention'}. Fais-la dans ton navigateur : je reprends seul dès que la page change.`, buttons: [{ id: randomUUID(), label: 'Ouvrir Ma machine', kind: 'nav', nav: 'machine' }, open] });
       } else if ((item.status === 'action' || item.status === 'cv') && state.messages.some(m => m.role === 'etudiant')) {
         // Question du formulaire ou CV à revoir : l'agent essaie de résoudre lui-même, sinon il demande.
         // Seulement pour un étudiant qui utilise l'agent (au moins un message), pour ne rien facturer à son insu.
