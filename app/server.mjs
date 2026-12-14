@@ -72,7 +72,16 @@ const admin = createAdmin({ db, accounts, tenants, cells, mailer, env, welcomeCr
 await admin.bootstrap();
 await bootstrapDemo();
 await bootstrapSeedAccounts();
-cells.recover().then(async () => cells.provisionPending(await db.listUsers())).catch(error => console.log(`3abd machines : reprise impossible — ${error.message}`));
+cells.recover().then(async () => {
+  const users = await db.listUsers();
+  await cells.provisionPending(users);
+  for (const user of users) {
+    if (!user.agentEnabled || user.deletedAt || !tenants.has(user.id)) continue;
+    const tenant = tenants.open(user.id);
+    tenant.rt = await cells.runtime(user);
+    if (await tenant.orchestrator.resumeBasicGoogleConsent()) console.log('3abd : reprise automatique d’une connexion Google basique.');
+  }
+}).catch(error => console.log(`3abd machines : reprise impossible — ${error.message}`));
 setInterval(() => db.purgeExpiredSessions().catch(() => {}), 3_600_000).unref();
 
 // Compte de démonstration : reprend les données du prototype mono-utilisateur, adresse confirmée, agent autorisé.
