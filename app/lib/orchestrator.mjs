@@ -318,7 +318,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
       const call = result.calls.find(c => ['offre_lue', 'deposer_cv', 'compte_portail', 'mot_de_passe_portail', 'verifier_email_portail', 'statut_compte_portail', 'dossier_pret', 'action_requise', 'echec', 'envoi_effectue'].includes(c.name));
       if (['compte_portail', 'mot_de_passe_portail', 'verifier_email_portail', 'statut_compte_portail'].includes(call?.name)) {
         let output;
-        try { output = JSON.stringify(await portalTool(call, signal)); }
+        try { output = JSON.stringify(await portalTool(item, call, signal)); }
         catch (error) { output = `Étape impossible : ${error.message}. Observe la page ; si l'étudiant doit agir, appelle action_requise.`; }
         input = fco(call.callId, output); continueResponse = true; continue;
       }
@@ -379,10 +379,14 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     return { item };
   }
 
-  async function portalTool(call, signal) {
+  async function portalTool(item, call, signal) {
     if (!mailbox || !portalAccounts || !browserFiles?.enabled) throw new Error('Connexion aux portails indisponible.');
     const pageUrl = call.args?.page_url;
-    if (!/^https:\/\//i.test(pageUrl || '') || !await browserFiles.hasPage(pageUrl)) throw new Error('La page du portail n’est plus ouverte.');
+    if (!/^https:\/\//i.test(pageUrl || '')) throw new Error('Adresse du portail invalide.');
+    // La page change souvent d'URL après l'envoi du formulaire d'inscription.
+    // Lire le mail lié au compte préparé ne pilote pas le navigateur ; l'URL exacte n'est requise
+    // que pour les actions qui manipulent ou confirment l'état de la page.
+    if (call.name !== 'verifier_email_portail' && !await browserFiles.hasPage(pageUrl)) throw new Error('La page du portail n’est plus ouverte.');
     const connected = mailbox.status();
     if (!connected.connected) throw new Error('Connecte Gmail dans 3abd avant cette inscription.');
     if (call.name === 'compte_portail') return portalAccounts.prepare(pageUrl, connected.email);
@@ -391,12 +395,14 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     if (call.name === 'mot_de_passe_portail') return browserFiles.fillPassword({ pageUrl, password: portalAccounts.password(account.id), index: call.args.index });
     if (call.name === 'statut_compte_portail') return portalAccounts.mark(account.id, call.args.statut);
     if (call.name === 'verifier_email_portail') {
+      event(item, 'info', `Recherche du mail de confirmation de ${account.host}…`);
       for (let attempt = 0; attempt < 4; attempt++) {
         if (signal?.aborted) throw new Error('Travail interrompu.');
         const found = await mailbox.findVerification({ portalHost: account.host, since: account.createdAt });
-        if (found.found) return found;
+        if (found.found) { event(item, 'info', `Mail de confirmation trouvé pour ${account.host}.`); return found; }
         if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 3000));
       }
+      event(item, 'info', `Aucun mail de confirmation trouvé pour ${account.host}.`);
       return { found: false, message: 'Aucun e-mail de confirmation vérifié pour ce portail. Réessaie plus tard ou demande une action à l’étudiant.' };
     }
   }
