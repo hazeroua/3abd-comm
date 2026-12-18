@@ -132,9 +132,10 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
       if (!cell.browserServiceId) {
         const service = await railway.createService({ name: `${cell.name}-browser`, source: { repo: settings.repo }, branch: settings.branch, variables: {
           PORT: '8080', SCREEN_WIDTH: '1280', SCREEN_HEIGHT: '800', CHROME_PROFILE_DIR: '/data/chrome', FILES_DIR: '/data/files', RAILWAY_RUN_UID: '0',
+          RAILWAY_DEPLOYMENT_DRAINING_SECONDS: '30',
           BROWSER_FILES_TOKEN: sealer.open(cell.filesToken), ALLOWED_HOSTS: allowed,
         } });
-        cell.browserServiceId = service.id; await save(userId, cell);
+        cell.browserServiceId = service.id; cell.browserGraceSynced = true; await save(userId, cell);
         await railway.updateInstance(service.id, { rootDirectory: '/browser', healthcheckPath: '/', restartPolicyType: 'ALWAYS' });
         await railway.setLimits(service.id, { memoryGB: 2 });
         cell.browserVolumeId = await railway.createVolume(service.id, '/data'); await save(userId, cell);
@@ -170,11 +171,18 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
   }
 
   // ——— Réveil et arrêt ———
+  async function ensureBrowserGrace(userId, cell) {
+    if (!cell.browserServiceId || cell.browserGraceSynced) return;
+    await railway.upsertVariables(cell.browserServiceId, { RAILWAY_DEPLOYMENT_DRAINING_SECONDS: '30' }, true);
+    cell.browserGraceSynced = true;
+    await save(userId, cell);
+  }
   async function wake(userId) {
     const cell = await db.getCell(userId);
     if (!cell || !['ready', 'stopped'].includes(cell.status)) throw new Error('Ta machine n’est pas encore prête.');
     const rt = runtimes.get(userId) || runtimeFromCell(cell);
     runtimes.set(userId, rt);
+    await ensureBrowserGrace(userId, cell).catch(error => log(`3abd machines : délai d'arrêt du navigateur non configuré — ${error.message}`));
     // Les machines créées avant l'ajout d'un fournisseur reçoivent ses références au réveil.
     if (Object.keys(settings.extraKeys).length && cell.agentServiceId && !cell.modelKeysSynced) {
       if (settings.extraKeys.QWEN_API_KEY) await railway.updateInstance(cell.agentServiceId, { startCommand: agentStartCommand({ browserHost: cell.browserHost, model: settings.model, qwenEnabled: true }) });
@@ -203,6 +211,7 @@ export function createCells({ db, railway, sealer, env, makeGateway, makeBrowser
   async function stop(userId, reason = 'inactivité') {
     const cell = await db.getCell(userId);
     if (!cell?.browserServiceId) return false;
+    await ensureBrowserGrace(userId, cell).catch(error => log(`3abd machines : délai d'arrêt du navigateur non configuré — ${error.message}`));
     for (const serviceId of [cell.agentServiceId, cell.browserServiceId]) {
       const latest = await railway.latestDeployment(serviceId).catch(() => null);
       if (latest && (RUNNING.has(latest.status) || PENDING.has(latest.status))) await railway.stopDeployment(latest.id).catch(error => log(`3abd machines : arrêt impossible — ${error.message}`));

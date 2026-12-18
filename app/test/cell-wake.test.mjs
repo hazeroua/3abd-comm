@@ -12,11 +12,13 @@ test('réveille un agent arrêté malgré un déploiement Railway SUCCESS', asyn
     const cell = { status: 'stopped', name: 'cell-student', createdAt: new Date().toISOString(), agentHost: 'agent.test', browserHost: 'browser.test',
       agentServiceId: 'agent', browserServiceId: 'browser', gatewayToken: 'token', filesToken: 'token' };
     const redeployed = [];
+    const updatedVariables = [];
     const db = { getCell: async () => cell, saveCell: async (_id, next) => Object.assign(cell, next) };
     const railway = {
       enabled: true,
       latestDeployment: async id => ({ id: `deploy-${id}`, status: 'SUCCESS' }),
       redeploy: async id => { redeployed.push(id); },
+      upsertVariables: async (...args) => { updatedVariables.push(args); },
     };
     const cells = createCells({ db, railway, sealer: { open: x => x },
       env: { CELL_DEV_HOSTS: `files=${host}`, CELL_POLL_MS: '10' },
@@ -24,9 +26,32 @@ test('réveille un agent arrêté malgré un déploiement Railway SUCCESS', asyn
       makeBrowserFiles: () => ({}), log: () => {} });
     await cells.wake(user.id);
     assert.deepEqual(redeployed, ['agent'], 'le navigateur déjà actif garde sa session');
+    assert.deepEqual(updatedVariables, [['browser', { RAILWAY_DEPLOYMENT_DRAINING_SECONDS: '30' }, true]]);
+    assert.equal(cell.browserGraceSynced, true);
     assert.equal(cell.status, 'ready');
     assert.equal(cells.isAwake(user.id), true);
   } finally { server.close(); }
+});
+
+test('configure la fermeture propre du navigateur avant de stopper une ancienne machine', async () => {
+  const cell = { status: 'ready', name: 'cell-student', browserServiceId: 'browser', agentServiceId: 'agent' };
+  const actions = [];
+  const db = { getCell: async () => cell, saveCell: async (_id, next) => Object.assign(cell, next) };
+  const railway = {
+    enabled: true,
+    upsertVariables: async (...args) => { actions.push(['variables', ...args]); },
+    latestDeployment: async id => ({ id: `deploy-${id}`, status: 'SUCCESS' }),
+    stopDeployment: async id => { actions.push(['stop', id]); },
+  };
+  const cells = createCells({ db, railway, sealer: { open: x => x }, env: {},
+    makeGateway: () => ({}), makeBrowserFiles: () => ({}), log: () => {} });
+  await cells.stop('student-1');
+  assert.deepEqual(actions, [
+    ['variables', 'browser', { RAILWAY_DEPLOYMENT_DRAINING_SECONDS: '30' }, true],
+    ['stop', 'deploy-agent'],
+    ['stop', 'deploy-browser'],
+  ]);
+  assert.equal(cell.status, 'stopped');
 });
 
 test('au redémarrage, une machine active repart avec une activité récente', async () => {
