@@ -15,6 +15,7 @@ test('l’agent crée un accès portail, remplit le secret hors modèle, lit la 
   const pageUrl = 'https://auth.example.co.uk/signup';
   const inputs = [];
   const filled = [];
+  let pageChanged = false;
   let submitCount = 0;
   let n = 0;
   const call = (name, args) => ({ text: '', responseId: `r${++n}`, calls: [{ name, callId: `c${n}`, args }] });
@@ -33,7 +34,7 @@ test('l’agent crée un accès portail, remplit le secret hors modèle, lit la 
     },
   };
   const mailbox = { status: () => ({ connected: true, email: 'etudiant@gmail.com' }), findVerification: async () => ({ found: true, link: 'https://www.example.co.uk/confirm' }) };
-  const browserFiles = { enabled: true, hasPage: async url => url === pageUrl, fillPassword: async args => { filled.push(args); return { filled: true }; } };
+  const browserFiles = { enabled: true, hasPage: async url => url === pageUrl && !pageChanged, fillPassword: async args => { filled.push(args); pageChanged = true; return { filled: true }; } };
   const orchestrator = createOrchestrator({ store, gateway, profile: {}, mailbox, portalAccounts: vault, browserFiles, autoSubmit: true, captureEveryMs: 10000, log: () => {} });
   try {
     const item = orchestrator.create('https://www.example.co.uk/offre').item;
@@ -46,6 +47,7 @@ test('l’agent crée un accès portail, remplit le secret hors modèle, lit la 
     assert.equal(vault.list().length, 1);
     assert.equal(filled.length, 1);
     assert.equal(filled[0].password, vault.password(vault.list()[0].id));
+    assert.ok(item.events.some(e => e.text === 'Mail de confirmation trouvé pour example.co.uk.'), 'le mail reste lisible après le changement d’URL du portail');
     assert.ok(!inputs.join('\n').includes(filled[0].password));
     assert.equal(submitCount, 1);
   } finally { orchestrator.dispose(); rmSync(dir, { recursive: true, force: true }); }
