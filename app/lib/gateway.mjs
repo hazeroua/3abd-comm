@@ -28,6 +28,12 @@ export function createGateway({ url, token, profile = 'openclaw', fetchImpl = fe
     const response = await fetchImpl(`${base}/v1/responses`, { method: 'POST', headers: requestHeaders, body: JSON.stringify(body), signal });
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
+      if ([429, 500, 502, 503, 504].includes(response.status)) {
+        const error = new Error('Le service IA ne répond pas. La page et le dossier restent disponibles.');
+        error.code = 'MODEL_PROVIDER';
+        error.httpStatus = response.status;
+        throw error;
+      }
       throw new Error(`Gateway HTTP ${response.status} ${detail.slice(0, 300)}`);
     }
     const result = { responseId: null, text: '', calls: [], usage: null };
@@ -57,7 +63,14 @@ export function createGateway({ url, token, profile = 'openclaw', fetchImpl = fe
           result.calls.push({ name: event.item.name, callId: event.item.call_id, args });
         }
         if (event.type === 'response.failed' || event.type === 'error') {
-          throw new Error(`Agent en échec : ${JSON.stringify(event.response?.error || event.error || event).slice(0, 300)}`);
+          const failure = event.response?.error || event.error || event;
+          if (['api_error', 'server_error', 'rate_limit_error'].includes(failure.code)) {
+            const error = new Error('Le service IA a rencontré une erreur. La page et le dossier restent disponibles.');
+            error.code = 'MODEL_PROVIDER';
+            error.providerCode = failure.code;
+            throw error;
+          }
+          throw new Error(`Agent en échec : ${JSON.stringify(failure).slice(0, 300)}`);
         }
       }
     }

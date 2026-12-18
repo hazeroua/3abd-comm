@@ -9,6 +9,8 @@ export function publicView(item, full = false) {
     machineReveil: item.machineReveil || null,
     creditBudgetReached: Boolean(item.creditBudgetReached),
     creditReserved: Boolean(item.creditNavigationKey),
+    pauseReason: item.pauseReason || null,
+    navigationResumePrice: item.modelChoiceBrowser ? quote('browser', item.modelChoiceBrowser) : 190,
     navigationExtraPrice: item.modelChoiceBrowser ? Math.ceil(100 * quote('browser', item.modelChoiceBrowser) / 190) : 100,
   };
   if (full) Object.assign(view, { events: item.events, report: item.report, reportHash: item.reportHash, captures: item.captures, approval: item.approval });

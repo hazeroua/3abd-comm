@@ -49,7 +49,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
   function reserveNavigation(item) {
     if (!credits || item.creditNavigationKey) return;
     const key = `navigation:${item.id}:${randomUUID()}`;
-    const choice = modelSettings?.forStage('browser') || { model: 'anthropic/claude-sonnet-5-5', effort: 'auto' };
+    const choice = item.modelChoiceBrowser || modelSettings?.forStage('browser') || { model: 'anthropic/claude-sonnet-5-5', effort: 'auto' };
     const units = quote('browser', choice);
     credits.reserve(key, units, `Navigation OpenClaw · ${choice.model}`, 'navigation');
     item.creditNavigationKey = key; item.modelChoiceBrowser = { ...choice }; item.creditMaxMicroUsd = Math.round(1_200_000 * units / 190); item.creditExtras = [];
@@ -63,6 +63,14 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
 
   // Au démarrage : une exécution coupée n'est jamais relancée automatiquement.
   for (const item of store.all()) {
+    // Récupère les dossiers interrompus par l'ancien traitement des erreurs de modèle.
+    // Leur réservation a été libérée : la reprise annoncera donc son prix avant de repartir.
+    const lastError = item.events?.filter(e => e.kind === 'error').at(-1)?.text || '';
+    if (item.status === 'interrupted' && /Agent en échec.*"code":"api_error".*"message":"internal error"/.test(lastError)) {
+      item.status = 'paused';
+      item.pauseReason = 'provider';
+      item.events.push({ at: now(), kind: 'info', text: 'Erreur du service IA : tu peux reprendre sur la page ouverte.' });
+    }
     if (item.status === 'control') {
       item.status = 'paused';
       item.events.push({ at: now(), kind: 'info', text: 'Le serveur a redémarré pendant ta prise de main : le dossier est en pause.' });
@@ -146,14 +154,19 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
         item.action = running.intervention;
         setStatus(item, 'action');
         event(item, 'info', `Action requise : ${running.intervention.message}`);
-      } else if (error.code === 'CREDIT_BUDGET' && item) {
-        item.creditBudgetReached = true;
-        setStatus(item, 'paused');
-        event(item, 'info', 'Budget de navigation atteint. Aucun crédit supplémentaire ne sera utilisé sans ton choix.');
       } else if (item && item.status === 'sending') {
         item.result = { statut: 'incertain', confirmation: '', note: "Erreur pendant l'envoi : impossible de savoir si le clic a abouti." };
         setStatus(item, 'uncertain');
         event(item, 'error', 'Envoi incertain : erreur pendant l’envoi. Aucune nouvelle tentative automatique.');
+      } else if (error.code === 'CREDIT_BUDGET' && item) {
+        item.creditBudgetReached = true;
+        item.pauseReason = 'budget';
+        setStatus(item, 'paused');
+        event(item, 'info', 'Budget de navigation atteint. Aucun crédit supplémentaire ne sera utilisé sans ton choix.');
+      } else if (error.code === 'MODEL_PROVIDER' && item) {
+        item.pauseReason = 'provider';
+        setStatus(item, 'paused');
+        event(item, 'error', 'Le service IA a rencontré une erreur. Le navigateur est resté sur la page ouverte. Tu peux reprendre sans recommencer.');
       } else if (item) {
         settleNavigation(item, false);
         setStatus(item, 'interrupted');
@@ -207,6 +220,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     if (!['action', 'cv', 'paused', 'interrupted', 'failed'].includes(item.status)) return { error: 'Ce dossier ne peut pas être interrompu maintenant.' };
     settleNavigation(item, false);
     item.creditBudgetReached = false;
+    item.pauseReason = null;
     setStatus(item, 'paused');
     event(item, 'info', 'Travail interrompu. Les crédits encore réservés ont été libérés.');
     return { item };
@@ -236,6 +250,7 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
         item.creditExtras.push(key); item.creditExtraSpent[key] = spentNow; item.creditMaxMicroUsd = Math.max(item.creditMaxMicroUsd || 1_200_000, navigationSpent(item)) + Math.round(500_000 * units / 100); item.creditBudgetReached = false; store.save();
       } else reserveNavigation(item);
     } catch (error) { return { error: error.message, missing: error.missing }; }
+    item.pauseReason = null;
     setStatus(item, 'queued');
     event(item, 'info', 'Reprise demandée.');
     // Reprise dans la même session (même « user ») : l'agent garde son historique et son onglet.
@@ -789,8 +804,10 @@ export function createOrchestrator({ store, gateway, profile, googleSession = ()
     if (!item || !['interrupted', 'failed', 'paused'].includes(item.status)) return { error: 'Ce dossier ne peut pas être relancé.' };
     if (item.submitAttempted) return { error: 'Un envoi a déjà été tenté pour ce dossier : pas de relance automatique.' };
     settleNavigation(item, false);
+    item.modelChoiceBrowser = null;
     try { reserveNavigation(item); } catch (error) { return { error: error.message, missing: error.missing }; }
     item.creditBudgetReached = false;
+    item.pauseReason = null;
     item.responseId = null; item.pendingCall = null; item.report = null; item.result = null; item.cv = null;
     item.session = `${item.id}-${Date.now()}`; // nouvelle session : l'agent repart de zéro
     setStatus(item, 'queued');
