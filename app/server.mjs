@@ -185,6 +185,19 @@ async function handleTenantApi(request, response, url, path, { user, tenant }) {
   const toolCtx = { user, tenant, origin: 'dashboard', deps: toolDeps };
   advisor.watch(tenant, user.id);
   // ——— Conversation avec l'agent (simulation du canal Telegram) ———
+  if (path === '/api/advisor/veille' && request.method === 'GET') {
+    return send(response, 200, { enabled: advisor.state(tenant).autoVeille === true, hours: Number(env.AGENT_VEILLE_HOURS ?? 12), creditsPerRun: CREDIT_PRICE.agentVeille });
+  }
+  if (path === '/api/advisor/veille' && request.method === 'POST') {
+    const body = await readJson(request, 1000);
+    if (typeof body.enabled !== 'boolean') return send(response, 400, { error: 'Choisis d’activer ou de désactiver la veille automatique.' });
+    if (body.enabled && Number(env.AGENT_VEILLE_HOURS ?? 12) <= 0) return send(response, 400, { error: 'La veille automatique est momentanément indisponible.' });
+    if (body.enabled && !tenant.searchProfile.current()) return send(response, 400, { error: 'Décris d’abord les offres que tu cherches.' });
+    const state = advisor.state(tenant);
+    state.autoVeille = body.enabled;
+    tenant.store.save();
+    return send(response, 200, { enabled: state.autoVeille, hours: Number(env.AGENT_VEILLE_HOURS ?? 12), creditsPerRun: CREDIT_PRICE.agentVeille });
+  }
   if (path === '/api/advisor' && request.method === 'GET') {
     const state = advisor.state(tenant);
     const conversation = url.searchParams.get('conversation') || advisor.current(tenant);

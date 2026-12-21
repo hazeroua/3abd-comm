@@ -274,7 +274,8 @@ Si tu peux répondre avec ce que tu sais vraiment (profil, CV, ce qu'il t'a dit)
         if (!user.agentEnabled || user.deletedAt || user.status !== 'active') continue;
         const tenant = openTenant(user.id);
         const state = stateOf(tenant);
-        if (state.paused || !tenant.searchProfile.current()) continue;
+        // Absence du réglage = désactivé, y compris pour les comptes créés avant cette option.
+        if (state.autoVeille !== true || state.paused || !tenant.searchProfile.current()) continue;
         const last = Date.parse(state.lastVeille || 0) || 0;
         if (Date.now() - last < veilleHours * 3_600_000) continue;
         const hour = Number(new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris', hour: 'numeric' }).replace(/\D/g, ''));

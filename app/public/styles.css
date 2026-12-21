@@ -106,6 +106,7 @@ button.avatar{border:0;cursor:pointer}
 .attention-banner{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 22px}
 .attention-banner strong{margin:0}.attention-banner span{flex:1;min-width:220px}.attention-banner .btn{white-space:nowrap}
 .sp-card{margin-bottom:22px}
+.sp-auto-veille{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px;margin:16px 0;border:1px solid #dce5de;border-radius:12px;background:#f6f8f6}.sp-auto-veille strong{font-size:14px;color:#26403f}.sp-auto-veille p{margin:6px 0 0}.sp-auto-veille .btn{flex:none}@media(max-width:600px){.sp-auto-veille{align-items:stretch;flex-direction:column}.sp-auto-veille .btn{align-self:flex-start}}
 .sp-prompt{white-space:pre-wrap;font-family:inherit;font-size:12.5px;line-height:1.55;background:#f6f8f6;border:1px solid #e5ebe6;border-radius:12px;padding:14px 16px;max-height:360px;overflow:auto;color:#26403f}
 .sp-history{margin-top:14px;border-top:1px solid #eef2ee}
 .sp-version{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid #eef2ee;font-size:12px}

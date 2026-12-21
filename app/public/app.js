@@ -10,7 +10,7 @@ let authState = { error: '', notice: '', email: '' };
 let authToken = null;
 let profileData = null;
 let offersData = null; let pistesData = null; let offersFilter = 'nouvelle';
-let searchProfile = null; let searchHistory = null; let showSearchHistory = false; let myAnswers = null;
+let searchProfile = null; let searchHistory = null; let showSearchHistory = false; let myAnswers = null; let autoVeille = null;
 const runTool = (name, input = {}) => api(`/api/tools/${name}`, { method: 'POST', body: { input } });
 let machine = null; // état de la machine personnelle (navigateur + agent) de l'étudiant
 let mailboxData = null; let portalAccounts = [];
@@ -133,7 +133,7 @@ function render() {
   else if (view === 'offers') appRoot.innerHTML = offersData ? renderOffers() : skeleton();
   else if (view === 'machine') appRoot.innerHTML = renderMachine();
   else if (view === 'mailbox') appRoot.innerHTML = renderMailbox();
-  else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData, renderAnswers(myAnswers) + renderSearchProfile(searchProfile, searchHistory, showSearchHistory)) : skeleton();
+  else if (view === 'account') appRoot.innerHTML = profileData ? renderAccount(me, profileData, renderAnswers(myAnswers) + renderSearchProfile(searchProfile, searchHistory, showSearchHistory, autoVeille)) : skeleton();
   else if (view === 'applications') appRoot.innerHTML = renderList('MES CANDIDATURES', 'Tous tes dossiers, au même endroit.', list);
   else if (view === 'review-list') appRoot.innerHTML = renderList('À RELIRE', 'Ta décision est attendue.', list.filter(i => ['review', 'action', 'cv'].includes(i.status)));
   else if (view === 'cvs') appRoot.innerHTML = renderCvs();
@@ -490,7 +490,7 @@ async function go(next, id) {
     if (view === 'account' || view === 'new') {
       const [nextMe, nextProfile] = await Promise.all([api('/api/auth/me', { silent: true }), api('/api/account/profile')]);
       me = nextMe; csrf = me.csrf; profileData = nextProfile.profile;
-      if (view === 'account') { myAnswers = await runTool('reponses_lister').catch(() => null); searchProfile = await runTool('recherche_profil_lire'); searchHistory = showSearchHistory ? await runTool('recherche_profil_historique') : null; }
+      if (view === 'account') { [myAnswers, searchProfile, autoVeille] = await Promise.all([runTool('reponses_lister').catch(() => null), runTool('recherche_profil_lire'), api('/api/advisor/veille')]); searchHistory = showSearchHistory ? await runTool('recherche_profil_historique') : null; }
     }
     const [nextList, nextCurrent, nextCvs, nextPhoto, nextLetters, nextCredits, nextModels] = await Promise.all([
       api('/api/applications'),
@@ -667,6 +667,12 @@ document.addEventListener('click', async event => {
     return;
   }
   if (action === 'sp-history') { showSearchHistory = !showSearchHistory; searchHistory = showSearchHistory ? await runTool('recherche_profil_historique') : null; return render(); }
+  if (action === 'veille-toggle') {
+    const restore = busy(button, 'Enregistrement…');
+    try { autoVeille = await api('/api/advisor/veille', { method: 'POST', body: { enabled: button.dataset.enabled === 'true' } }); toast(autoVeille.enabled ? 'Recherche automatique activée.' : 'Recherche automatique désactivée.', 'success'); render(); }
+    catch (error) { restore(); fail(error); }
+    return;
+  }
   if (action === 'sp-restore') {
     const restore = busy(button, 'Retour…');
     try { searchProfile = await runTool('recherche_profil_restaurer', { version: Number(button.dataset.version), raison: 'Choisi dans le dashboard' }); searchHistory = await runTool('recherche_profil_historique'); toast('Version restaurée.'); render(); }
