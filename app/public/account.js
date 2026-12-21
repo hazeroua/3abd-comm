@@ -53,14 +53,18 @@ export function renderSetup(me) {
 }
 
 // « Ce que je cherche » : le profil de recherche que l'agent lit et tient à jour.
-export function renderSearchProfile(sp, history, showHistory) {
+export function renderSearchProfile(sp, history, showHistory, veille) {
   if (!sp) return '';
   const who = { agent: 'l’agent', etudiant: 'toi', systeme: '3abd' }[sp.par] || '—';
   const meta = sp.version ? `Version ${sp.version} · modifiée par ${who} le ${new Date(sp.modifieLe).toLocaleDateString('fr-FR')}${sp.raison ? ` · « ${safe(sp.raison)} »` : ''}` : 'Pas encore rédigé.';
   const missing = sp.manque?.length ? `<p class="muted tiny">À préciser : ${sp.manque.map(safe).join(', ')}.</p>` : '';
   const hist = showHistory && history ? `<div class="sp-history">${history.map(h => `<div class="sp-version"><span><strong>v${h.v}</strong> · ${new Date(h.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} · ${{ agent: 'agent', etudiant: 'toi', systeme: '3abd' }[h.by] || h.by}${h.reason ? ` · ${safe(h.reason)}` : ''}</span>${h.v !== sp.version ? `<button type="button" class="btn btn-text" data-action="sp-restore" data-version="${h.v}">Revenir à cette version</button>` : '<span class="muted tiny">actuelle</span>'}</div>`).join('')}</div>` : '';
+  const auto = veille?.enabled === true;
+  const schedule = veille?.hours > 0 ? `environ toutes les ${veille.hours} heures, entre 8 h et 21 h` : 'indisponible pour le moment';
+  const autoControl = `<div class="sp-auto-veille"><div><strong>Recherche automatique d’offres</strong><p class="muted tiny">${auto ? 'Activée' : 'Désactivée'} · ${schedule}. ${veille?.hours > 0 ? `${veille.creditsPerRun} crédits par veille effectuée, même sans offre trouvée, plus 3 crédits par recherche web.` : 'Aucun lancement automatique.'} Tu peux toujours demander une recherche à l’agent dans la conversation.</p></div><button type="button" class="btn ${auto ? 'btn-outline' : 'btn-primary'}" data-action="veille-toggle" data-enabled="${auto ? 'false' : 'true'}" ${!auto && (!sp.version || !(veille?.hours > 0)) ? 'disabled' : ''}>${auto ? 'Désactiver' : 'Activer'}</button></div>`;
   return `<section class="card card-pad sp-card"><h2 class="section-title">Ce que je cherche</h2>
   <p class="muted tiny">C’est ce que l’agent lit avant de chercher et de trier les offres. Il le met à jour de lui-même quand tu lui dis quelque chose d’utile ; tu peux revenir à une version précédente.</p>
+  ${autoControl}${!sp.version ? '<p class="muted tiny">Rédige ton profil de recherche pour pouvoir activer la veille.</p>' : ''}
   <p class="muted tiny">${meta}</p>${missing}
   ${sp.version ? `<pre class="sp-prompt">${safe(sp.prompt.replace(/\*\*/g, "").replace(/^#+ /gm, ""))}</pre>` : ''}
   <form id="sp-form"><div class="field"><label for="sp-consignes">${sp.version ? 'Qu’est-ce qui change ?' : 'Dis en quelques mots ce que tu cherches (facultatif)'}</label><textarea id="sp-consignes" name="consignes" rows="3" placeholder="Ex. stage marketing de 6 mois à Lyon dès mars, plutôt petites équipes, pas de banque"></textarea></div>

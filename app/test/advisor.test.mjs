@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { startApp, loginDemo } from './helpers.mjs';
+import { startApp, loginDemo, signupVerified } from './helpers.mjs';
 import { startFakeLlm } from './fake-llm.mjs';
 import { startFakeGateway } from './fake-gateway.mjs';
 
@@ -40,6 +40,22 @@ test('veille : offres enregistrées, un seul message avec boutons ; bouton = ré
   assert.equal(dossier.url, 'https://portail.test/offre/veille', 'le clic de l’étudiant lance le dossier');
   assert.equal((await demo.call('/api/tools/offres_lister', { input: {} })).json[0].statut, 'postulee');
   assert.equal((await demo.call('/api/advisor/button', { messageId: proposal.id, buttonId: proposal.buttons[0].id })).status, 409, 'un bouton ne sert qu’une fois');
+});
+
+test('veille automatique : désactivée par défaut, activée explicitement pour un seul étudiant', async () => {
+  const demo = await loginDemo(app);
+  const other = await signupVerified(app, 'veille-autre@3abd.test');
+  assert.equal((await demo.call('/api/advisor/veille')).json.enabled, false);
+  assert.equal((await other.call('/api/advisor/veille')).json.enabled, false);
+  assert.equal((await other.call('/api/advisor/veille', { enabled: true })).status, 400, 'profil de recherche requis');
+  assert.equal((await demo.call('/api/advisor/veille', { enabled: 'true' })).status, 400, 'un booléen est requis');
+  await demo.call('/api/tools/recherche_profil_modifier', { input: { postes: ['Stage marketing'], raison: 'Test de la veille automatique' } });
+  const enabled = await demo.call('/api/advisor/veille', { enabled: true });
+  assert.equal(enabled.status, 200);
+  assert.equal(enabled.json.creditsPerRun, 25);
+  assert.equal((await demo.call('/api/advisor/veille')).json.enabled, true);
+  assert.equal((await other.call('/api/advisor/veille')).json.enabled, false, 'réglage propre au compte');
+  assert.equal((await demo.call('/api/advisor/veille', { enabled: false })).json.enabled, false);
 });
 
 test('photo envoyée dans la conversation : l’agent l’utilise comme photo de CV', async () => {
